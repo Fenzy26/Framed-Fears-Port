@@ -160,12 +160,12 @@ jobs:
 
           	ui.queue_redraw()
 
-          func _trigger_warning_skip():
-          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "screenshot"]:
+          func _trigger_warning_skip(pos: Vector2):
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "screenshot", "interact"]:
           		if InputMap.has_action(act):
           			Input.action_press(act)
           			Input.action_release(act)
-          	for kc in [KEY_SPACE, KEY_ENTER]:
+          	for kc in [KEY_SPACE, KEY_ENTER, KEY_E]:
           		var ev := InputEventKey.new()
           		ev.keycode = kc
           		ev.physical_keycode = kc
@@ -176,6 +176,18 @@ jobs:
           		ev_up.physical_keycode = kc
           		ev_up.pressed = false
           		Input.parse_input_event(ev_up)
+          	var mb := InputEventMouseButton.new()
+          	mb.button_index = MOUSE_BUTTON_LEFT
+          	mb.position = pos
+          	mb.global_position = pos
+          	mb.pressed = true
+          	Input.parse_input_event(mb)
+          	var mb_up := InputEventMouseButton.new()
+          	mb_up.button_index = MOUSE_BUTTON_LEFT
+          	mb_up.position = pos
+          	mb_up.global_position = pos
+          	mb_up.pressed = false
+          	Input.parse_input_event(mb_up)
 
           func _input(event):
           	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
@@ -184,8 +196,8 @@ jobs:
           	if not _in_gameplay():
           		if event is InputEventScreenTouch and event.pressed:
           			var cs = get_tree().current_scene
-          			if cs != null and "warning" in cs.scene_file_path.to_lower():
-          				_trigger_warning_skip()
+          			if cs != null and ("warning" in cs.name.to_lower() or "warning" in cs.scene_file_path.to_lower()):
+          				_trigger_warning_skip(event.position)
           		return
 
           	var local_ev = ui.make_input_local(event)
@@ -355,7 +367,6 @@ jobs:
           	var ty = r.position.y + (r.size.y * 0.5) + 10.0
           	ui.draw_string(font, Vector2(tx, ty), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 1, 1, 0.95))
           EOF
-          sed -i 's/^          //' recovered/Scripts/TouchControls.gd
 
           cat << 'EOF' > patch_project.py
           import re
@@ -534,7 +545,6 @@ jobs:
 
           p.write_text(text, encoding="utf-8")
           EOF
-          sed -i 's/^          //' patch_project.py
           python3 patch_project.py
 
       - name: Siapkan Preset Export (32-bit & 64-bit + Web)
