@@ -95,6 +95,8 @@ jobs:
 
           var sprint_toggled := false
           var zoom_toggled := false
+          var warning_next_scene := "res://Scenes/home_scene.tscn"
+          var warning_skipping := false
 
           func _ready():
           	layer = 100
@@ -104,6 +106,27 @@ jobs:
           	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
           	ui.draw.connect(_on_draw)
           	add_child(ui)
+
+          func _notification(what):
+          	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+          		if _is_credits_scene():
+          			_go_back_to_menu()
+          		elif _in_gameplay():
+          			Input.action_press("escape")
+          			Input.action_release("escape")
+          			_reset_controls()
+
+          func _scene_tag() -> String:
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return ""
+          	return (cs.name + " " + cs.scene_file_path).to_lower()
+
+          func _is_warning_scene() -> bool:
+          	return "warning" in _scene_tag()
+
+          func _is_credits_scene() -> bool:
+          	return "credit" in _scene_tag()
 
           func _get_player() -> Node:
           	var cs = get_tree().current_scene
@@ -121,8 +144,8 @@ jobs:
           	var cs = get_tree().current_scene
           	if cs == null:
           		return false
-          	var sname = cs.name.to_lower()
-          	if "menu" in sname or "warning" in sname or "credit" in sname:
+          	var tag = _scene_tag()
+          	if "menu" in tag or "warning" in tag or "credit" in tag:
           		return false
           	return is_instance_valid(_get_player())
 
@@ -143,7 +166,8 @@ jobs:
           		"snap": Rect2(w - 420, h - 215, 165, 160),
           		"use": Rect2(w - 215, h - 415, 165, 145),
           		"jump": Rect2(w - 410, h - 400, 165, 135),
-          		"esc": Rect2(w - 125, 30, 95, 80)
+          		"esc": Rect2(w - 125, 30, 95, 80),
+          		"back": Rect2(40, 40, 230, 85)
           	}
 
           func _process(_delta):
@@ -151,6 +175,9 @@ jobs:
           	if joy_touch_id == -1:
           		joy_origin = Vector2(240, h - 240)
           		joy_current = joy_origin
+
+          	if not _is_warning_scene():
+          		warning_skipping = false
 
           	var player = _get_player()
           	if is_instance_valid(player) and "is_zooming" in player:
@@ -160,51 +187,63 @@ jobs:
 
           	ui.queue_redraw()
 
-          func _trigger_warning_skip(pos: Vector2):
-          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "screenshot", "interact"]:
+          func _go_back_to_menu():
+          	_reset_controls()
+          	if has_node("/root/SceneTransition"):
+          		get_node("/root/SceneTransition").change_scene_to_file("res://Scenes/main_menu.tscn")
+          	else:
+          		get_tree().change_scene_to_file("res://Scenes/main_menu.tscn")
+
+          func _trigger_warning_skip():
+          	if warning_skipping:
+          		return
+          	warning_skipping = true
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "interact"]:
           		if InputMap.has_action(act):
           			Input.action_press(act)
-          			Input.action_release(act)
-          	for kc in [KEY_SPACE, KEY_ENTER, KEY_E]:
+          	for kc in [KEY_SPACE, KEY_ENTER]:
           		var ev := InputEventKey.new()
           		ev.keycode = kc
           		ev.physical_keycode = kc
           		ev.pressed = true
           		Input.parse_input_event(ev)
-          		var ev_up := InputEventKey.new()
-          		ev_up.keycode = kc
-          		ev_up.physical_keycode = kc
-          		ev_up.pressed = false
-          		Input.parse_input_event(ev_up)
-          	var mb := InputEventMouseButton.new()
-          	mb.button_index = MOUSE_BUTTON_LEFT
-          	mb.position = pos
-          	mb.global_position = pos
-          	mb.pressed = true
-          	Input.parse_input_event(mb)
-          	var mb_up := InputEventMouseButton.new()
-          	mb_up.button_index = MOUSE_BUTTON_LEFT
-          	mb_up.position = pos
-          	mb_up.global_position = pos
-          	mb_up.pressed = false
-          	Input.parse_input_event(mb_up)
+
+          	await get_tree().create_timer(0.15).timeout
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "interact"]:
+          		if InputMap.has_action(act):
+          			Input.action_release(act)
+
+          	await get_tree().create_timer(0.25).timeout
+          	if _is_warning_scene() and ResourceLoader.exists(warning_next_scene):
+          		if has_node("/root/SceneTransition"):
+          			get_node("/root/SceneTransition").change_scene_to_file(warning_next_scene)
+          		else:
+          			get_tree().change_scene_to_file(warning_next_scene)
 
           func _input(event):
           	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
           		return
 
-          	if not _in_gameplay():
-          		if event is InputEventScreenTouch and event.pressed:
-          			var cs = get_tree().current_scene
-          			if cs != null and ("warning" in cs.name.to_lower() or "warning" in cs.scene_file_path.to_lower()):
-          				_trigger_warning_skip(event.position)
-          		return
-
           	var local_ev = ui.make_input_local(event)
           	var pos: Vector2 = local_ev.position
+          	var rects := _get_rects()
+
+          	if _is_credits_scene():
+          		if event is InputEventScreenTouch and event.pressed:
+          			if rects["back"].grow(20.0).has_point(pos):
+          				_go_back_to_menu()
+          		return
+
+          	if _is_warning_scene():
+          		if event is InputEventScreenTouch and event.pressed:
+          			_trigger_warning_skip()
+          		return
+
+          	if not _in_gameplay():
+          		return
+
           	var idx: int = event.index
           	var w: float = max(ui.size.x, 1920.0)
-          	var rects := _get_rects()
 
           	if event is InputEventScreenTouch:
           		if event.pressed:
@@ -328,10 +367,21 @@ jobs:
           		Input.action_release(act)
 
           func _on_draw():
-          	if not _in_gameplay():
-          		return
           	var font = ThemeDB.fallback_font
           	var rects := _get_rects()
+          	var w: float = max(ui.size.x, 1920.0)
+          	var h: float = max(ui.size.y, 1080.0)
+
+          	if _is_credits_scene():
+          		_draw_btn(font, rects["back"], "< KEMBALI", true, Color(0.15, 0.15, 0.15, 0.85))
+          		return
+
+          	if _is_warning_scene():
+          		ui.draw_string(font, Vector2(w * 0.5 - 230.0, h - 85.0), "[ KETUK LAYAR UNTUK LANJUT ]", HORIZONTAL_ALIGNMENT_LEFT, -1, 30, Color(1, 1, 1, 0.85))
+          		return
+
+          	if not _in_gameplay():
+          		return
 
           	var rp: Rect2 = rects["esc"]
           	ui.draw_rect(rp, Color(0.08, 0.08, 0.08, 0.55), true)
@@ -371,6 +421,11 @@ jobs:
           cat << 'EOF' > patch_project.py
           import re
           from pathlib import Path
+
+          print("=== DAFTAR SCENE ===")
+          scenes = sorted([str(p.relative_to("recovered")) for p in Path("recovered").rglob("*.tscn")])
+          for s in scenes:
+              print(" -", s)
 
           try:
               from deep_translator import GoogleTranslator
@@ -449,11 +504,38 @@ jobs:
                       st = st.replace(f'"{k}"', f'"{v}"')
                   p.write_text(st, encoding="utf-8")
 
-          # 2. Ubah semua nama di Credits menjadi Fenzy
-          keep_words = {"back", "return", "menu", "main menu", "credits", "kredit", "kembali"}
+          # 2. Deteksi scene tujuan setelah warning.tscn
+          detected_next = "res://Scenes/home_scene.tscn"
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "warning" in tscn.name.lower():
+                  wt = tscn.read_text(encoding="utf-8")
+                  print("=== ISI WARNING.TSCN ===")
+                  print(wt)
+                  found = re.findall(r'res://Scenes/[^"\\]+\.tscn', wt)
+                  for f in found:
+                      if "warning" not in f.lower() and "transition" not in f.lower():
+                          detected_next = f
+                          break
+
+          if not (Path("recovered") / detected_next.replace("res://", "")).exists():
+              for cand in ["res://Scenes/home_scene.tscn", "res://Scenes/home.tscn", "res://Scenes/main.tscn", "res://Scenes/level_1.tscn"]:
+                  if (Path("recovered") / cand.replace("res://", "")).exists():
+                      detected_next = cand
+                      break
+
+          print("Target scene setelah warning:", detected_next)
+          tc_path = Path("recovered/Scripts/TouchControls.gd")
+          tc_text = tc_path.read_text(encoding="utf-8")
+          tc_text = tc_text.replace('var warning_next_scene := "res://Scenes/home_scene.tscn"', f'var warning_next_scene := "{detected_next}"')
+          tc_path.write_text(tc_text, encoding="utf-8")
+
+          # 3. Ubah semua nama di Credits menjadi Fenzy (biarkan kata Kembali/Kredit)
+          keep_words = {"back", "return", "menu", "main menu", "credits", "kredit", "kembali", "esc", "press esc"}
           for tscn in Path("recovered").rglob("*.tscn"):
               if "credit" in tscn.name.lower():
                   ct = tscn.read_text(encoding="utf-8")
+                  print("=== ISI CREDITS.TSCN ===")
+                  print(ct)
                   def replace_credit_text(match):
                       raw = match.group(1)
                       if raw.startswith(("res://", "user://")):
@@ -462,22 +544,24 @@ jobs:
                       new_lines = []
                       for ln in lines:
                           clean = ln.strip()
+                          low = clean.lower()
                           if not clean:
                               new_lines.append("")
-                          elif clean.lower() in keep_words:
-                              new_lines.append("Kembali" if "back" in clean.lower() or "return" in clean.lower() else "Kredit")
+                          elif low in keep_words or "back" in low or "return" in low or "esc" in low:
+                              new_lines.append("Kembali")
+                          elif "credit" in low:
+                              new_lines.append("Kredit")
                           else:
                               new_lines.append("Fenzy")
                       return 'text = "' + "\\n".join(new_lines) + '"'
                   ct = re.sub(r'text = "([^"]*)"', replace_credit_text, ct)
                   tscn.write_text(ct, encoding="utf-8")
 
-          # 3. Terjemahkan UI .tscn (termasuk warning.tscn) ke Bahasa Indonesia
+          # 4. Terjemahkan UI .tscn ke Bahasa Indonesia
           for tscn in Path("recovered").rglob("*.tscn"):
               if "credit" in tscn.name.lower():
                   continue
               tt = tscn.read_text(encoding="utf-8")
-              is_warning = "warning" in tscn.name.lower()
               def replace_ui_text(match):
                   raw = match.group(1)
                   if raw.startswith(("res://", "user://")) or len(raw.strip()) <= 1:
@@ -487,13 +571,11 @@ jobs:
                   parts = raw.split("\\n")
                   tr_parts = [translate_id(part) for part in parts]
                   joined = "\\n".join(tr_parts)
-                  if is_warning and len(joined) > 15:
-                      joined += "\\n\\n(Ketuk layar untuk lanjut)"
                   return 'text = "' + joined.replace('"', "'") + '"'
               tt = re.sub(r'text = "([^"]*)"', replace_ui_text, tt)
               tscn.write_text(tt, encoding="utf-8")
 
-          # 4. Terjemahkan dialog cerita (.dtl dan .dialogue) ke Bahasa Indonesia
+          # 5. Terjemahkan dialog cerita (.dtl dan .dialogue) ke Bahasa Indonesia
           dtl_skip_prefixes = (
               "[", "#", "label", "jump", "if", "else", "elif", "set", "do",
               "call", "emit", "wait", "join", "leave", "update", "audio",
@@ -521,7 +603,7 @@ jobs:
                       out_lines.append(f"{indent}{translate_id(st)}")
               dfile.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 
-          # 5. Konfigurasi project.godot (Autoload TouchControls + GL Compatibility)
+          # 6. Konfigurasi project.godot (Autoload TouchControls + GL Compatibility)
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
           text = text.replace('config/features=PackedStringArray("4.3", "Forward Plus")', 'config/features=PackedStringArray("4.3", "GL Compatibility")')
