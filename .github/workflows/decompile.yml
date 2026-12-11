@@ -1,0 +1,52 @@
+name: Decompile PCK Framed Fears
+
+on:
+  push:
+    branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  decompile:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ambil File .pck dari GitHub Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ ! -f "game.pck" ]; then
+            gh release download --pattern "*.pck" --output "game.pck"
+          fi
+          ls -lh "game.pck"
+
+      - name: Unduh GDRE Tools & Bongkar File .pck
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          GDRE_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/GDRETools/gdsdecomp/releases/latest | grep -oE 'https://[^"]+linux\.zip' | head -n 1)
+          wget -nv "$GDRE_URL" -O gdre.zip
+          unzip -q gdre.zip -d gdre
+          GDRE_BIN=$(find gdre -type f -name "gdre_tools*" | head -n 1)
+          chmod +x "$GDRE_BIN"
+
+          "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log
+
+          echo "=== VERSI GODOT & LOG ==="
+          cat recover.log
+          echo "=== ISI PROJECT.GODOT ==="
+          cat recovered/project.godot || true
+
+      - name: Simpan Source Code Proyek Godot
+        uses: actions/upload-artifact@v4
+        with:
+          name: 1-framed-fears-source-code
+          path: recovered/
+          
