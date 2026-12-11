@@ -1,4 +1,4 @@
-name: Build Framed Fears Android (32/64-bit) + Web
+name: Build Framed Fears ID + Fenzy Credits (Android & Web)
 
 on:
   push:
@@ -75,9 +75,11 @@ jobs:
             done
           fi
 
-      - name: Pasang Kontrol Sentuh 3D (TouchControls.gd)
+      - name: Pasang Kontrol Sentuh 3D, Bahasa Indonesia & Credits Fenzy
         run: |
+          pip install -q deep-translator || true
           mkdir -p recovered/Scripts
+
           cat << 'EOF' > recovered/Scripts/TouchControls.gd
           extends CanvasLayer
 
@@ -107,11 +109,20 @@ jobs:
           	var cs = get_tree().current_scene
           	if cs == null:
           		return null
-          	return cs.find_child("Player", true, false)
+          	var p = cs.find_child("Player", true, false)
+          	if is_instance_valid(p):
+          		return p
+          	p = cs.find_child("Player_home", true, false)
+          	if is_instance_valid(p):
+          		return p
+          	return null
 
           func _in_gameplay() -> bool:
           	var cs = get_tree().current_scene
-          	if cs == null or "menu" in cs.name.to_lower():
+          	if cs == null:
+          		return false
+          	var sname = cs.name.to_lower()
+          	if "menu" in sname or "warning" in sname or "credit" in sname:
           		return false
           	return is_instance_valid(_get_player())
 
@@ -126,17 +137,16 @@ jobs:
           	var w: float = max(ui.size.x, 1920.0)
           	var h: float = max(ui.size.y, 1080.0)
           	return {
-          		"run": Rect2(90, h - 490, 135, 80),
-          		"flash": Rect2(245, h - 490, 145, 80),
+          		"run": Rect2(90, h - 490, 145, 80),
+          		"flash": Rect2(255, h - 490, 155, 80),
           		"aim": Rect2(w - 220, h - 220, 175, 175),
           		"snap": Rect2(w - 420, h - 215, 165, 160),
           		"use": Rect2(w - 215, h - 415, 165, 145),
-          		"jump": Rect2(w - 410, h - 400, 155, 135),
+          		"jump": Rect2(w - 410, h - 400, 165, 135),
           		"esc": Rect2(w - 125, 30, 95, 80)
           	}
 
           func _process(_delta):
-          	var w: float = max(ui.size.x, 1920.0)
           	var h: float = max(ui.size.y, 1080.0)
           	if joy_touch_id == -1:
           		joy_origin = Vector2(240, h - 240)
@@ -150,10 +160,32 @@ jobs:
 
           	ui.queue_redraw()
 
+          func _trigger_warning_skip():
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "screenshot"]:
+          		if InputMap.has_action(act):
+          			Input.action_press(act)
+          			Input.action_release(act)
+          	for kc in [KEY_SPACE, KEY_ENTER]:
+          		var ev := InputEventKey.new()
+          		ev.keycode = kc
+          		ev.physical_keycode = kc
+          		ev.pressed = true
+          		Input.parse_input_event(ev)
+          		var ev_up := InputEventKey.new()
+          		ev_up.keycode = kc
+          		ev_up.physical_keycode = kc
+          		ev_up.pressed = false
+          		Input.parse_input_event(ev_up)
+
           func _input(event):
           	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
           		return
+
           	if not _in_gameplay():
+          		if event is InputEventScreenTouch and event.pressed:
+          			var cs = get_tree().current_scene
+          			if cs != null and "warning" in cs.scene_file_path.to_lower():
+          				_trigger_warning_skip()
           		return
 
           	var local_ev = ui.make_input_local(event)
@@ -289,7 +321,6 @@ jobs:
           	var font = ThemeDB.fallback_font
           	var rects := _get_rects()
 
-          	# Tombol Pause/Settings di kanan atas
           	var rp: Rect2 = rects["esc"]
           	ui.draw_rect(rp, Color(0.08, 0.08, 0.08, 0.55), true)
           	ui.draw_rect(rp, Color(1, 1, 1, 0.75), false, 2.0)
@@ -298,7 +329,6 @@ jobs:
           	if _is_settings_open():
           		return
 
-          	# Gambar Virtual Joystick
           	ui.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
           	ui.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
           	ui.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
@@ -307,14 +337,14 @@ jobs:
           	var flash_on: bool = is_instance_valid(player) and ("flash_is_on" in player) and player.flash_is_on
           	var can_interact: bool = is_instance_valid(player) and ("interact" in player) and is_instance_valid(player.interact) and player.interact.visible
 
-          	_draw_btn(font, rects["run"], "RUN", sprint_toggled, Color(0.95, 0.7, 0.15, 0.55))
-          	_draw_btn(font, rects["flash"], "FLASH", flash_on, Color(0.3, 0.85, 1.0, 0.55))
-          	_draw_btn(font, rects["aim"], "AIM", zoom_toggled, Color(0.25, 0.9, 0.45, 0.55))
-          	_draw_btn(font, rects["use"], "USE", can_interact, Color(0.95, 0.85, 0.25, 0.6))
-          	_draw_btn(font, rects["jump"], "JUMP", btn_touches.values().has("jump"), Color(1, 1, 1, 0.45))
+          	_draw_btn(font, rects["run"], "LARI", sprint_toggled, Color(0.95, 0.7, 0.15, 0.55))
+          	_draw_btn(font, rects["flash"], "SENTER", flash_on, Color(0.3, 0.85, 1.0, 0.55))
+          	_draw_btn(font, rects["aim"], "BIDIK", zoom_toggled, Color(0.25, 0.9, 0.45, 0.55))
+          	_draw_btn(font, rects["use"], "AMBIL", can_interact, Color(0.95, 0.85, 0.25, 0.6))
+          	_draw_btn(font, rects["jump"], "LOMPAT", btn_touches.values().has("jump"), Color(1, 1, 1, 0.45))
 
           	if zoom_toggled:
-          		_draw_btn(font, rects["snap"], "SNAP", btn_touches.values().has("snap"), Color(1.0, 0.35, 0.35, 0.7))
+          		_draw_btn(font, rects["snap"], "FOTO", btn_touches.values().has("snap"), Color(1.0, 0.35, 0.35, 0.7))
 
           func _draw_btn(font: Font, r: Rect2, label: String, active: bool, active_col: Color):
           	var bg = active_col if active else Color(0.08, 0.08, 0.08, 0.42)
@@ -327,12 +357,63 @@ jobs:
           EOF
           sed -i 's/^          //' recovered/Scripts/TouchControls.gd
 
-      - name: Optimasi 3D & Konfigurasi Preset Export
-        run: |
-          python3 - << 'PY'
+          cat << 'EOF' > patch_project.py
+          import re
           from pathlib import Path
 
-          # 1. Cegah sentuhan joystick memutar kamera di player.gd
+          try:
+              from deep_translator import GoogleTranslator
+              translator = GoogleTranslator(source="en", target="id")
+          except Exception:
+              translator = None
+
+          cache = {
+              "Get your keys and a flashlight": "Ambil kunci dan sentermu",
+              "Photograph Paintings": "Foto Lukisan-Lukisan",
+              "Go to exhibit B": "Pergi ke Ruang Pameran B",
+              "Pick up paintings(E)": "Ambil lukisan (AMBIL)",
+              "Turn on Flashlight(F)": "Nyalakan Senter (SENTER)",
+              "Find a way out": "Cari jalan keluar",
+              "Press E to interact": "Tekan AMBIL untuk berinteraksi",
+              "Start": "Mulai",
+              "Play": "Main",
+              "Settings": "Pengaturan",
+              "Options": "Opsi",
+              "Credits": "Kredit",
+              "Quit": "Keluar",
+              "Exit": "Keluar",
+              "Back": "Kembali",
+              "Resume": "Lanjutkan",
+              "Sensitivity": "Sensitivitas",
+              "Volume": "Volume",
+              "Sound": "Suara",
+              "Fullscreen": "Layar Penuh",
+              "Windowed": "Jendela",
+              "Resolution": "Resolusi",
+          }
+
+          def translate_id(text: str) -> str:
+              s = text.strip()
+              if not s or len(s) < 2:
+                  return text
+              if s.startswith(("res://", "user://", "uid://")):
+                  return text
+              if not any(c.isalpha() for c in s):
+                  return text
+              if s in cache:
+                  return cache[s]
+              if translator is None:
+                  return text
+              try:
+                  res = translator.translate(s)
+                  if res:
+                      cache[s] = res
+                      return res
+              except Exception:
+                  pass
+              return text
+
+          # 1. Perbaikan bug player.gd, vent_scene.gd, home_scene.gd, storyManager.gd
           player_path = Path("recovered/Scripts/player.gd")
           if player_path.exists():
               pt = player_path.read_text(encoding="utf-8")
@@ -340,9 +421,96 @@ jobs:
                   "if event is InputEventMouseMotion:",
                   "if event is InputEventMouseMotion and event.device != -1:"
               )
+              pt = pt.replace('"Photograph Paintings"', '"Foto Lukisan-Lukisan"')
               player_path.write_text(pt, encoding="utf-8")
 
-          # 2. Daftarkan TouchControls & alihkan ke GL Compatibility (ringan di A02)
+          vent_path = Path("recovered/Scripts/vent_scene.gd")
+          if vent_path.exists():
+              vt = vent_path.read_text(encoding="utf-8")
+              vt = vt.replace("path_follow_3d.progress_ratio == 1", "path_follow_3d.progress_ratio >= 0.99")
+              vent_path.write_text(vt, encoding="utf-8")
+
+          for sp in ["recovered/Scripts/home_scene.gd", "recovered/Scripts/storyManager.gd"]:
+              p = Path(sp)
+              if p.exists():
+                  st = p.read_text(encoding="utf-8")
+                  for k, v in list(cache.items()):
+                      st = st.replace(f'"{k}"', f'"{v}"')
+                  p.write_text(st, encoding="utf-8")
+
+          # 2. Ubah semua nama di Credits menjadi Fenzy
+          keep_words = {"back", "return", "menu", "main menu", "credits", "kredit", "kembali"}
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "credit" in tscn.name.lower():
+                  ct = tscn.read_text(encoding="utf-8")
+                  def replace_credit_text(match):
+                      raw = match.group(1)
+                      if raw.startswith(("res://", "user://")):
+                          return match.group(0)
+                      lines = raw.split("\\n")
+                      new_lines = []
+                      for ln in lines:
+                          clean = ln.strip()
+                          if not clean:
+                              new_lines.append("")
+                          elif clean.lower() in keep_words:
+                              new_lines.append("Kembali" if "back" in clean.lower() or "return" in clean.lower() else "Kredit")
+                          else:
+                              new_lines.append("Fenzy")
+                      return 'text = "' + "\\n".join(new_lines) + '"'
+                  ct = re.sub(r'text = "([^"]*)"', replace_credit_text, ct)
+                  tscn.write_text(ct, encoding="utf-8")
+
+          # 3. Terjemahkan UI .tscn (termasuk warning.tscn) ke Bahasa Indonesia
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "credit" in tscn.name.lower():
+                  continue
+              tt = tscn.read_text(encoding="utf-8")
+              is_warning = "warning" in tscn.name.lower()
+              def replace_ui_text(match):
+                  raw = match.group(1)
+                  if raw.startswith(("res://", "user://")) or len(raw.strip()) <= 1:
+                      return match.group(0)
+                  if any(tok in raw for tok in ["extends ", "func ", "var ", "@onready", "$"]):
+                      return match.group(0)
+                  parts = raw.split("\\n")
+                  tr_parts = [translate_id(part) for part in parts]
+                  joined = "\\n".join(tr_parts)
+                  if is_warning and len(joined) > 15:
+                      joined += "\\n\\n(Ketuk layar untuk lanjut)"
+                  return 'text = "' + joined.replace('"', "'") + '"'
+              tt = re.sub(r'text = "([^"]*)"', replace_ui_text, tt)
+              tscn.write_text(tt, encoding="utf-8")
+
+          # 4. Terjemahkan dialog cerita (.dtl dan .dialogue) ke Bahasa Indonesia
+          dtl_skip_prefixes = (
+              "[", "#", "label", "jump", "if", "else", "elif", "set", "do",
+              "call", "emit", "wait", "join", "leave", "update", "audio",
+              "background", "music", "sound", "voice", "choice", "~", "=>"
+          )
+          for dfile in list(Path("recovered").rglob("*.dtl")) + list(Path("recovered").rglob("*.dialogue")):
+              lines = dfile.read_text(encoding="utf-8").splitlines()
+              out_lines = []
+              for ln in lines:
+                  st = ln.strip()
+                  if not st or st.startswith(dtl_skip_prefixes):
+                      out_lines.append(ln)
+                  elif ":" in st and not st.startswith("-"):
+                      speaker, msg = st.split(":", 1)
+                      if len(speaker.strip().split()) <= 3 and msg.strip():
+                          indent = ln[:len(ln) - len(ln.lstrip())]
+                          out_lines.append(f"{indent}{speaker}: {translate_id(msg.strip())}")
+                      else:
+                          out_lines.append(ln)
+                  elif st.startswith("- "):
+                      indent = ln[:len(ln) - len(ln.lstrip())]
+                      out_lines.append(f"{indent}- {translate_id(st[2:].strip())}")
+                  else:
+                      indent = ln[:len(ln) - len(ln.lstrip())]
+                      out_lines.append(f"{indent}{translate_id(st)}")
+              dfile.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+          # 5. Konfigurasi project.godot (Autoload TouchControls + GL Compatibility)
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
           text = text.replace('config/features=PackedStringArray("4.3", "Forward Plus")', 'config/features=PackedStringArray("4.3", "GL Compatibility")')
@@ -365,8 +533,12 @@ jobs:
               text += f"\n[rendering]\n\n{render_opts}\n"
 
           p.write_text(text, encoding="utf-8")
-          PY
+          EOF
+          sed -i 's/^          //' patch_project.py
+          python3 patch_project.py
 
+      - name: Siapkan Preset Export (32-bit & 64-bit + Web)
+        run: |
           KEYSTORE_PATH="$GITHUB_WORKSPACE/debug.keystore"
           printf '%s\n' \
             '[preset.0]' \
@@ -443,7 +615,7 @@ jobs:
           test -f "recovered/build/android/FramedFears.apk"
           test -f "recovered/build/web/index.html"
 
-      - name: Simpan Source Code Hasil Bongkaran
+      - name: Simpan Source Code Hasil Modifikasi
         uses: actions/upload-artifact@v4
         with:
           name: 1-framed-fears-source-code
