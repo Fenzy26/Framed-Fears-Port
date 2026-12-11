@@ -1,4 +1,4 @@
-name: Decompile PCK Framed Fears
+name: Build Framed Fears Android (32/64-bit) + Web
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 jobs:
-  decompile:
+  recover-and-build:
     runs-on: ubuntu-latest
 
     steps:
@@ -39,14 +39,426 @@ jobs:
 
           "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log
 
-          echo "=== VERSI GODOT & LOG ==="
-          cat recover.log
-          echo "=== ISI PROJECT.GODOT ==="
-          cat recovered/project.godot || true
+      - name: Deteksi Versi Godot & Unduh Engine
+        run: |
+          RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?")
+          if [ -z "$RAW_VER" ]; then RAW_VER="4.3"; fi
+          CLEAN_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')
+          GODOT_VERSION="${CLEAN_VER}-stable"
+          TEMPLATE_VERSION="${GODOT_VERSION/-/.}"
 
-      - name: Simpan Source Code Proyek Godot
+          echo "Versi Godot terdeteksi: $GODOT_VERSION"
+          mkdir -p "$HOME/.local/bin"
+
+          wget -nv "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
+          chmod +x "$HOME/.local/bin/godot"
+          rm godot.zip
+
+          wget -nv "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_export_templates.tpz" -O templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}"
+          unzip -q templates.tpz
+          mv templates/* "$HOME/.local/share/godot/export_templates/${TEMPLATE_VERSION}/"
+          rm -rf templates templates.tpz
+
+          echo "$HOME/.local/bin" >> $GITHUB_PATH
+
+      - name: Kompres Audio WAV Besar (Percepat Loading HP)
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y -qq ffmpeg
+          if command -v ffmpeg >/dev/null 2>&1; then
+            find recovered -type f -name "*.wav" -size +1M | while read -r wavfile; do
+              ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
+              mv "${wavfile}.tmp.wav" "$wavfile"
+            done
+          fi
+
+      - name: Pasang Kontrol Sentuh 3D (TouchControls.gd)
+        run: |
+          mkdir -p recovered/Scripts
+          cat << 'EOF' > recovered/Scripts/TouchControls.gd
+          extends CanvasLayer
+
+          var ui: Control
+          var joy_touch_id := -1
+          var joy_origin := Vector2(240, 830)
+          var joy_current := Vector2(240, 830)
+          var joy_vec := Vector2.ZERO
+          const JOY_RADIUS := 130.0
+
+          var look_touch_id := -1
+          var btn_touches := {}
+
+          var sprint_toggled := false
+          var zoom_toggled := false
+
+          func _ready():
+          	layer = 100
+          	process_mode = Node.PROCESS_MODE_ALWAYS
+          	ui = Control.new()
+          	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
+          	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
+          	ui.draw.connect(_on_draw)
+          	add_child(ui)
+
+          func _get_player() -> Node:
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return null
+          	return cs.find_child("Player", true, false)
+
+          func _in_gameplay() -> bool:
+          	var cs = get_tree().current_scene
+          	if cs == null or "menu" in cs.name.to_lower():
+          		return false
+          	return is_instance_valid(_get_player())
+
+          func _is_settings_open() -> bool:
+          	if has_node("/root/setting_script"):
+          		var s = get_node("/root/setting_script")
+          		if "is_in_settings" in s:
+          			return s.is_in_settings
+          	return false
+
+          func _get_rects() -> Dictionary:
+          	var w: float = max(ui.size.x, 1920.0)
+          	var h: float = max(ui.size.y, 1080.0)
+          	return {
+          		"run": Rect2(90, h - 490, 135, 80),
+          		"flash": Rect2(245, h - 490, 145, 80),
+          		"aim": Rect2(w - 220, h - 220, 175, 175),
+          		"snap": Rect2(w - 420, h - 215, 165, 160),
+          		"use": Rect2(w - 215, h - 415, 165, 145),
+          		"jump": Rect2(w - 410, h - 400, 155, 135),
+          		"esc": Rect2(w - 125, 30, 95, 80)
+          	}
+
+          func _process(_delta):
+          	var w: float = max(ui.size.x, 1920.0)
+          	var h: float = max(ui.size.y, 1080.0)
+          	if joy_touch_id == -1:
+          		joy_origin = Vector2(240, h - 240)
+          		joy_current = joy_origin
+
+          	var player = _get_player()
+          	if is_instance_valid(player) and "is_zooming" in player:
+          		if zoom_toggled and not player.is_zooming:
+          			zoom_toggled = false
+          			Input.action_release("zoom")
+
+          	ui.queue_redraw()
+
+          func _input(event):
+          	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
+          		return
+          	if not _in_gameplay():
+          		return
+
+          	var local_ev = ui.make_input_local(event)
+          	var pos: Vector2 = local_ev.position
+          	var idx: int = event.index
+          	var w: float = max(ui.size.x, 1920.0)
+          	var rects := _get_rects()
+
+          	if event is InputEventScreenTouch:
+          		if event.pressed:
+          			if rects["esc"].grow(12.0).has_point(pos):
+          				Input.action_press("escape")
+          				Input.action_release("escape")
+          				_reset_controls()
+          				return
+
+          			if _is_settings_open():
+          				return
+
+          			for btn_name in ["run", "flash", "aim", "snap", "use", "jump"]:
+          				if rects[btn_name].grow(14.0).has_point(pos):
+          					btn_touches[idx] = btn_name
+          					_on_button_down(btn_name)
+          					return
+
+          			if pos.x < w * 0.42 and joy_touch_id == -1:
+          				joy_touch_id = idx
+          				joy_origin = pos
+          				joy_current = pos
+          				_update_joystick()
+          			elif pos.x >= w * 0.42 and look_touch_id == -1:
+          				look_touch_id = idx
+          		else:
+          			if btn_touches.has(idx):
+          				var bname: String = btn_touches[idx]
+          				btn_touches.erase(idx)
+          				_on_button_up(bname)
+          			elif idx == joy_touch_id:
+          				joy_touch_id = -1
+          				joy_vec = Vector2.ZERO
+          				_apply_move_actions()
+          			elif idx == look_touch_id:
+          				look_touch_id = -1
+
+          	elif event is InputEventScreenDrag:
+          		if idx == joy_touch_id:
+          			joy_current = pos
+          			_update_joystick()
+          		elif idx == look_touch_id and not _is_settings_open():
+          			var mm := InputEventMouseMotion.new()
+          			mm.device = 0
+          			mm.relative = event.relative * 1.4
+          			Input.parse_input_event(mm)
+
+          func _on_button_down(btn_name: String):
+          	match btn_name:
+          		"run":
+          			sprint_toggled = not sprint_toggled
+          			if sprint_toggled:
+          				Input.action_press("sprint")
+          			else:
+          				Input.action_release("sprint")
+          		"flash":
+          			Input.action_press("flashlight")
+          			Input.action_release("flashlight")
+          		"aim":
+          			zoom_toggled = not zoom_toggled
+          			if zoom_toggled:
+          				Input.action_press("zoom")
+          			else:
+          				Input.action_release("zoom")
+          		"snap":
+          			Input.action_press("screenshot")
+          			Input.action_release("screenshot")
+          		"use":
+          			Input.action_press("interact")
+          		"jump":
+          			Input.action_press("jump")
+          			Input.action_press("Space")
+
+          func _on_button_up(btn_name: String):
+          	match btn_name:
+          		"use":
+          			Input.action_release("interact")
+          		"jump":
+          			Input.action_release("jump")
+          			Input.action_release("Space")
+
+          func _update_joystick():
+          	var diff := joy_current - joy_origin
+          	if diff.length() > JOY_RADIUS:
+          		diff = diff.normalized() * JOY_RADIUS
+          		joy_current = joy_origin + diff
+          	joy_vec = diff / JOY_RADIUS
+          	if joy_vec.length() < 0.15:
+          		joy_vec = Vector2.ZERO
+          	_apply_move_actions()
+
+          func _apply_move_actions():
+          	if joy_vec.x < -0.15:
+          		Input.action_press("left", -joy_vec.x)
+          	else:
+          		Input.action_release("left")
+
+          	if joy_vec.x > 0.15:
+          		Input.action_press("right", joy_vec.x)
+          	else:
+          		Input.action_release("right")
+
+          	if joy_vec.y < -0.15:
+          		Input.action_press("forward", -joy_vec.y)
+          	else:
+          		Input.action_release("forward")
+
+          	if joy_vec.y > 0.15:
+          		Input.action_press("backward", joy_vec.y)
+          	else:
+          		Input.action_release("backward")
+
+          func _reset_controls():
+          	joy_touch_id = -1
+          	look_touch_id = -1
+          	btn_touches.clear()
+          	joy_vec = Vector2.ZERO
+          	sprint_toggled = false
+          	zoom_toggled = false
+          	for act in ["left", "right", "forward", "backward", "sprint", "zoom", "interact", "jump", "Space"]:
+          		Input.action_release(act)
+
+          func _on_draw():
+          	if not _in_gameplay():
+          		return
+          	var font = ThemeDB.fallback_font
+          	var rects := _get_rects()
+
+          	# Tombol Pause/Settings di kanan atas
+          	var rp: Rect2 = rects["esc"]
+          	ui.draw_rect(rp, Color(0.08, 0.08, 0.08, 0.55), true)
+          	ui.draw_rect(rp, Color(1, 1, 1, 0.75), false, 2.0)
+          	ui.draw_string(font, rp.position + Vector2(33, 52), "||", HORIZONTAL_ALIGNMENT_LEFT, -1, 32, Color(1, 1, 1, 0.95))
+
+          	if _is_settings_open():
+          		return
+
+          	# Gambar Virtual Joystick
+          	ui.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
+          	ui.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
+          	ui.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
+
+          	var player = _get_player()
+          	var flash_on: bool = is_instance_valid(player) and ("flash_is_on" in player) and player.flash_is_on
+          	var can_interact: bool = is_instance_valid(player) and ("interact" in player) and is_instance_valid(player.interact) and player.interact.visible
+
+          	_draw_btn(font, rects["run"], "RUN", sprint_toggled, Color(0.95, 0.7, 0.15, 0.55))
+          	_draw_btn(font, rects["flash"], "FLASH", flash_on, Color(0.3, 0.85, 1.0, 0.55))
+          	_draw_btn(font, rects["aim"], "AIM", zoom_toggled, Color(0.25, 0.9, 0.45, 0.55))
+          	_draw_btn(font, rects["use"], "USE", can_interact, Color(0.95, 0.85, 0.25, 0.6))
+          	_draw_btn(font, rects["jump"], "JUMP", btn_touches.values().has("jump"), Color(1, 1, 1, 0.45))
+
+          	if zoom_toggled:
+          		_draw_btn(font, rects["snap"], "SNAP", btn_touches.values().has("snap"), Color(1.0, 0.35, 0.35, 0.7))
+
+          func _draw_btn(font: Font, r: Rect2, label: String, active: bool, active_col: Color):
+          	var bg = active_col if active else Color(0.08, 0.08, 0.08, 0.42)
+          	var border = Color(1, 1, 1, 0.95) if active else Color(1, 1, 1, 0.55)
+          	ui.draw_rect(r, bg, true)
+          	ui.draw_rect(r, border, false, 2.5)
+          	var tx = r.position.x + (r.size.x * 0.5) - (label.length() * 8.5)
+          	var ty = r.position.y + (r.size.y * 0.5) + 10.0
+          	ui.draw_string(font, Vector2(tx, ty), label, HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color(1, 1, 1, 0.95))
+          EOF
+          sed -i 's/^          //' recovered/Scripts/TouchControls.gd
+
+      - name: Optimasi 3D & Konfigurasi Preset Export
+        run: |
+          python3 - << 'PY'
+          from pathlib import Path
+
+          # 1. Cegah sentuhan joystick memutar kamera di player.gd
+          player_path = Path("recovered/Scripts/player.gd")
+          if player_path.exists():
+              pt = player_path.read_text(encoding="utf-8")
+              pt = pt.replace(
+                  "if event is InputEventMouseMotion:",
+                  "if event is InputEventMouseMotion and event.device != -1:"
+              )
+              player_path.write_text(pt, encoding="utf-8")
+
+          # 2. Daftarkan TouchControls & alihkan ke GL Compatibility (ringan di A02)
+          p = Path("recovered/project.godot")
+          text = p.read_text(encoding="utf-8")
+          text = text.replace('config/features=PackedStringArray("4.3", "Forward Plus")', 'config/features=PackedStringArray("4.3", "GL Compatibility")')
+
+          if "TouchControls=" not in text:
+              text = text.replace(
+                  'setting_script="*res://Scripts/settings.gd"',
+                  'setting_script="*res://Scripts/settings.gd"\nTouchControls="*res://Scripts/TouchControls.gd"'
+              )
+
+          render_opts = (
+              'textures/vram_compression/import_etc2_astc=true\n'
+              'renderer/rendering_method="gl_compatibility"\n'
+              'renderer/rendering_method.mobile="gl_compatibility"\n'
+              'scaling_3d/scale=0.6'
+          )
+          if "[rendering]" in text:
+              text = text.replace("[rendering]", f"[rendering]\n\n{render_opts}", 1)
+          else:
+              text += f"\n[rendering]\n\n{render_opts}\n"
+
+          p.write_text(text, encoding="utf-8")
+          PY
+
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/debug.keystore"
+          printf '%s\n' \
+            '[preset.0]' \
+            'name="Android"' \
+            'platform="Android"' \
+            'runnable=true' \
+            'dedicated_server=false' \
+            'custom_features=""' \
+            'export_filter="all_resources"' \
+            'include_filter=""' \
+            'exclude_filter=""' \
+            'export_path="build/android/FramedFears.apk"' \
+            'encryption_include_filters=""' \
+            'encryption_exclude_filters=""' \
+            'encrypt_pck=false' \
+            'encrypt_directory=false' \
+            '' \
+            '[preset.0.options]' \
+            'architectures/armeabi-v7a=true' \
+            'architectures/arm64-v8a=true' \
+            "keystore/debug=\"${KEYSTORE_PATH}\"" \
+            'keystore/debug_user="androiddebugkey"' \
+            'keystore/debug_password="android"' \
+            'package/unique_name="com.port.framedfears"' \
+            'package/name="Framed Fears"' \
+            'version/code=1' \
+            'version/name="1.0.0"' \
+            '' \
+            '[preset.1]' \
+            'name="Web"' \
+            'platform="Web"' \
+            'runnable=true' \
+            'dedicated_server=false' \
+            'custom_features=""' \
+            'export_filter="all_resources"' \
+            'include_filter=""' \
+            'exclude_filter=""' \
+            'export_path="build/web/index.html"' \
+            'encryption_include_filters=""' \
+            'encryption_exclude_filters=""' \
+            'encrypt_pck=false' \
+            'encrypt_directory=false' \
+            '' \
+            '[preset.1.options]' \
+            'variant/extensions_support=false' \
+            'vram_texture_compression/for_desktop=true' \
+            'vram_texture_compression/for_mobile=true' \
+            > recovered/export_presets.cfg
+
+      - name: Buat Debug Keystore & Import Aset Proyek
+        run: |
+          keytool -genkeypair -v \
+            -keystore "$GITHUB_WORKSPACE/debug.keystore" \
+            -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US" \
+            -deststoretype pkcs12
+
+          godot --headless --path recovered --editor --quit || true
+
+          mkdir -p "$HOME/.config/godot"
+          printf '%s\n' \
+            "export/android/debug_keystore = \"$GITHUB_WORKSPACE/debug.keystore\"" \
+            'export/android/debug_keystore_user = "androiddebugkey"' \
+            'export/android/debug_keystore_pass = "android"' \
+            >> "$HOME/.config/godot/editor_settings-4.tres"
+
+      - name: Export ke Android APK & HTML5 Web
+        run: |
+          mkdir -p recovered/build/android recovered/build/web
+          godot --headless --path recovered --export-debug "Android" "build/android/FramedFears.apk"
+          godot --headless --path recovered --export-release "Web" "build/web/index.html"
+          test -f "recovered/build/android/FramedFears.apk"
+          test -f "recovered/build/web/index.html"
+
+      - name: Simpan Source Code Hasil Bongkaran
         uses: actions/upload-artifact@v4
         with:
           name: 1-framed-fears-source-code
-          path: recovered/
-          
+          path: |
+            recovered/
+            !recovered/build/**
+
+      - name: Simpan Hasil Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-framed-fears-android-apk
+          path: recovered/build/android/FramedFears.apk
+
+      - name: Simpan Hasil HTML5 Web
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-framed-fears-html5-web
+          path: recovered/build/web/
