@@ -184,7 +184,8 @@ jobs:
 
           def deps(path):
               t = path.read_text(encoding="utf-8", errors="ignore")
-              return set(re.findall(r'res://[^"\'\)\s,\]]+', t))
+              # ambil path di dalam tanda kutip, supaya nama file ber-spasi/kurung tidak terpotong
+              return set(re.findall(r'"(res://[^"]+)"', t)) | set(re.findall(r"'(res://[^']+)'", t))
 
           for start in ["Scenes/warning.tscn", "Scenes/bar_scene.tscn",
                         "Scenes/home_scene.tscn", "Scenes/main_menu.tscn"]:
