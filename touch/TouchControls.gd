@@ -1,38 +1,75 @@
 extends CanvasLayer
 
+const CFG_PATH := "user://touch_cfg.cfg"
+const JOY_RADIUS := 130.0
+
 var ui: Control
 var joy_touch_id := -1
 var joy_origin := Vector2(240, 830)
 var joy_current := Vector2(240, 830)
 var joy_vec := Vector2.ZERO
-const JOY_RADIUS := 130.0
 
 var look_touch_id := -1
 var btn_touches := {}
 
 var sprint_toggled := false
 var zoom_toggled := false
+var zoom_ms := 0
+var use_dpad := false
+var dbg := ""
+
 var warning_next_scene := "res://Scenes/bar_scene.tscn"
 var warning_skipping := false
+
 
 func _ready():
 	layer = 100
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	var cfg := ConfigFile.new()
+	if cfg.load(CFG_PATH) == OK:
+		use_dpad = bool(cfg.get_value("touch", "use_dpad", false))
 	ui = Control.new()
 	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	ui.draw.connect(_on_draw)
 	add_child(ui)
 
+func _save_cfg():
+	var cfg := ConfigFile.new()
+	cfg.set_value("touch", "use_dpad", use_dpad)
+	cfg.save(CFG_PATH)
+
 func _notification(what):
 	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
 		if _is_credits_scene():
 			_go_back_to_menu()
 		elif _in_gameplay():
-			Input.action_press("escape")
-			Input.action_release("escape")
+			_tap_action("escape")
 			_reset_controls()
 
+# ---------- helper aksi ----------
+# Input.action_press saja TIDAK memanggil _input() milik game,
+# jadi kirim juga InputEventAction supaya tombol layar sentuh bekerja.
+func _send_action(action: String, pressed: bool, strength: float = 1.0) -> void:
+	if not InputMap.has_action(action):
+		return
+	if pressed:
+		Input.action_press(action, strength)
+	else:
+		Input.action_release(action)
+	var ev := InputEventAction.new()
+	ev.action = action
+	ev.pressed = pressed
+	ev.strength = strength if pressed else 0.0
+	Input.parse_input_event(ev)
+
+# ketuk singkat: tahan beberapa frame supaya is_action_just_pressed() terbaca game
+func _tap_action(action: String) -> void:
+	_send_action(action, true)
+	await get_tree().create_timer(0.12).timeout
+	_send_action(action, false)
+
+# ---------- info scene ----------
 func _scene_tag() -> String:
 	var cs = get_tree().current_scene
 	if cs == null:
@@ -49,6 +86,9 @@ func _get_player() -> Node:
 	var cs = get_tree().current_scene
 	if cs == null:
 		return null
+	for n in get_tree().get_nodes_in_group("touch_player"):
+		if is_instance_valid(n) and cs.is_ancestor_of(n):
+			return n
 	var p = cs.find_child("Player", true, false)
 	if is_instance_valid(p):
 		return p
@@ -66,6 +106,15 @@ func _in_gameplay() -> bool:
 		return false
 	return is_instance_valid(_get_player())
 
+func _in_vent() -> bool:
+	var p = _get_player()
+	if not is_instance_valid(p):
+		return false
+	if not ("vent_scene" in p):
+		return false
+	var v = p.vent_scene
+	return is_instance_valid(v) and v.is_processing()
+
 func _is_settings_open() -> bool:
 	if has_node("/root/setting_script"):
 		var s = get_node("/root/setting_script")
@@ -76,6 +125,9 @@ func _is_settings_open() -> bool:
 func _get_rects() -> Dictionary:
 	var w: float = max(ui.size.x, 1920.0)
 	var h: float = max(ui.size.y, 1080.0)
+	var s := 115.0
+	var cx := 230.0
+	var cy := h - 210.0
 	return {
 		"run": Rect2(90, h - 490, 145, 80),
 		"flash": Rect2(255, h - 490, 155, 80),
@@ -84,7 +136,12 @@ func _get_rects() -> Dictionary:
 		"use": Rect2(w - 215, h - 415, 165, 145),
 		"jump": Rect2(w - 410, h - 400, 165, 135),
 		"esc": Rect2(w - 125, 30, 95, 80),
-		"back": Rect2(40, 40, 230, 85)
+		"mode": Rect2(w - 360, 30, 220, 80),
+		"back": Rect2(40, 40, 230, 85),
+		"dp_up": Rect2(cx - s * 0.5, cy - s * 1.5 - 10.0, s, s),
+		"dp_down": Rect2(cx - s * 0.5, cy + s * 0.5 + 10.0, s, s),
+		"dp_left": Rect2(cx - s * 1.5 - 10.0, cy - s * 0.5, s, s),
+		"dp_right": Rect2(cx + s * 0.5 + 10.0, cy - s * 0.5, s, s)
 	}
 
 func _process(_delta):
@@ -98,9 +155,14 @@ func _process(_delta):
 
 	var player = _get_player()
 	if is_instance_valid(player) and "is_zooming" in player:
-		if zoom_toggled and not player.is_zooming:
+		if zoom_toggled and not player.is_zooming and Time.get_ticks_msec() - zoom_ms > 500:
 			zoom_toggled = false
-			Input.action_release("zoom")
+			_send_action("zoom", false)
+
+	if is_instance_valid(player):
+		dbg = "P:" + str(player.name) + " look:" + ("ok" if player.has_method("touch_look") else "TIDAK ADA")
+	else:
+		dbg = "P:null"
 
 	ui.queue_redraw()
 
@@ -118,7 +180,6 @@ func _trigger_warning_skip():
 	var err := get_tree().change_scene_to_file(warning_next_scene)
 	if err != OK:
 		push_error("Gagal pindah scene: %s (kode %d)" % [warning_next_scene, err])
-	# kalau pindah scene gagal, buka kunci lagi supaya ketukan berikutnya tetap jalan
 	await get_tree().create_timer(1.5).timeout
 	warning_skipping = false
 
@@ -150,26 +211,35 @@ func _input(event):
 	if event is InputEventScreenTouch:
 		if event.pressed:
 			if rects["esc"].grow(12.0).has_point(pos):
-				Input.action_press("escape")
-				Input.action_release("escape")
+				_tap_action("escape")
 				_reset_controls()
 				return
 
 			if _is_settings_open():
 				return
 
-			for btn_name in ["run", "flash", "aim", "snap", "use", "jump"]:
-				if rects[btn_name].grow(14.0).has_point(pos):
+			var names: Array = ["run", "flash", "aim", "use", "mode"]
+			if zoom_toggled:
+				names.append("snap")
+			if _in_vent():
+				names.append("jump")
+			if use_dpad:
+				names.append_array(["dp_up", "dp_down", "dp_left", "dp_right"])
+
+			for btn_name in names:
+				var margin := 4.0 if String(btn_name).begins_with("dp_") else 14.0
+				if rects[btn_name].grow(margin).has_point(pos):
 					btn_touches[idx] = btn_name
 					_on_button_down(btn_name)
 					return
 
-			if pos.x < w * 0.42 and joy_touch_id == -1:
-				joy_touch_id = idx
-				joy_origin = pos
-				joy_current = pos
-				_update_joystick()
-			elif pos.x >= w * 0.42 and look_touch_id == -1:
+			if (not use_dpad) and pos.x < w * 0.42:
+				if joy_touch_id == -1:
+					joy_touch_id = idx
+					joy_origin = pos
+					joy_current = pos
+					_update_joystick()
+			elif look_touch_id == -1:
 				look_touch_id = idx
 		else:
 			if btn_touches.has(idx):
@@ -196,35 +266,44 @@ func _on_button_down(btn_name: String):
 	match btn_name:
 		"run":
 			sprint_toggled = not sprint_toggled
-			if sprint_toggled:
-				Input.action_press("sprint")
-			else:
-				Input.action_release("sprint")
+			_send_action("sprint", sprint_toggled)
 		"flash":
-			Input.action_press("flashlight")
-			Input.action_release("flashlight")
+			_tap_action("flashlight")
 		"aim":
 			zoom_toggled = not zoom_toggled
-			if zoom_toggled:
-				Input.action_press("zoom")
-			else:
-				Input.action_release("zoom")
+			zoom_ms = Time.get_ticks_msec()
+			_send_action("zoom", zoom_toggled)
 		"snap":
-			Input.action_press("screenshot")
-			Input.action_release("screenshot")
+			_tap_action("screenshot")
 		"use":
-			Input.action_press("interact")
+			_send_action("interact", true)
 		"jump":
-			Input.action_press("jump")
-			Input.action_press("Space")
+			_tap_action("Space")
+		"mode":
+			_stop_move()
+			use_dpad = not use_dpad
+			_save_cfg()
+		"dp_up":
+			Input.action_press("forward")
+		"dp_down":
+			Input.action_press("backward")
+		"dp_left":
+			Input.action_press("left")
+		"dp_right":
+			Input.action_press("right")
 
 func _on_button_up(btn_name: String):
 	match btn_name:
 		"use":
-			Input.action_release("interact")
-		"jump":
-			Input.action_release("jump")
-			Input.action_release("Space")
+			_send_action("interact", false)
+		"dp_up":
+			Input.action_release("forward")
+		"dp_down":
+			Input.action_release("backward")
+		"dp_left":
+			Input.action_release("left")
+		"dp_right":
+			Input.action_release("right")
 
 func _update_joystick():
 	var diff := joy_current - joy_origin
@@ -257,6 +336,15 @@ func _apply_move_actions():
 	else:
 		Input.action_release("backward")
 
+func _stop_move():
+	joy_touch_id = -1
+	joy_vec = Vector2.ZERO
+	for act in ["left", "right", "forward", "backward"]:
+		Input.action_release(act)
+	for k in btn_touches.keys():
+		if String(btn_touches[k]).begins_with("dp_"):
+			btn_touches.erase(k)
+
 func _reset_controls():
 	joy_touch_id = -1
 	look_touch_id = -1
@@ -264,9 +352,10 @@ func _reset_controls():
 	joy_vec = Vector2.ZERO
 	sprint_toggled = false
 	zoom_toggled = false
-	for act in ["left", "right", "forward", "backward", "sprint", "zoom", "interact", "jump", "Space"]:
-		Input.action_release(act)
+	for act in ["left", "right", "forward", "backward", "sprint", "zoom", "interact", "Space"]:
+		_send_action(act, false)
 
+# ---------- gambar ----------
 func _on_draw():
 	var font = ThemeDB.fallback_font
 	var rects := _get_rects()
@@ -292,9 +381,17 @@ func _on_draw():
 	if _is_settings_open():
 		return
 
-	ui.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
-	ui.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
-	ui.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
+	ui.draw_string(font, Vector2(40, 36), dbg, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))
+
+	var mode_label := "D-PAD" if use_dpad else "ANALOG"
+	_draw_btn(font, rects["mode"], mode_label, false, Color(1, 1, 1, 0.3))
+
+	if use_dpad:
+		_draw_dpad(rects)
+	else:
+		ui.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
+		ui.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
+		ui.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
 
 	var player = _get_player()
 	var flash_on: bool = is_instance_valid(player) and ("flash_is_on" in player) and player.flash_is_on
@@ -304,10 +401,31 @@ func _on_draw():
 	_draw_btn(font, rects["flash"], "SENTER", flash_on, Color(0.3, 0.85, 1.0, 0.55))
 	_draw_btn(font, rects["aim"], "BIDIK", zoom_toggled, Color(0.25, 0.9, 0.45, 0.55))
 	_draw_btn(font, rects["use"], "AMBIL", can_interact, Color(0.95, 0.85, 0.25, 0.6))
-	_draw_btn(font, rects["jump"], "LOMPAT", btn_touches.values().has("jump"), Color(1, 1, 1, 0.45))
+
+	if _in_vent():
+		_draw_btn(font, rects["jump"], "MAJU", btn_touches.values().has("jump"), Color(1, 1, 1, 0.45))
 
 	if zoom_toggled:
 		_draw_btn(font, rects["snap"], "FOTO", btn_touches.values().has("snap"), Color(1.0, 0.35, 0.35, 0.7))
+
+func _draw_dpad(rects: Dictionary):
+	var dirs := {
+		"dp_up": Vector2(0, -1),
+		"dp_down": Vector2(0, 1),
+		"dp_left": Vector2(-1, 0),
+		"dp_right": Vector2(1, 0)
+	}
+	var active := btn_touches.values()
+	for k in dirs.keys():
+		var r: Rect2 = rects[k]
+		var on: bool = active.has(k)
+		ui.draw_rect(r, Color(1, 1, 1, 0.45) if on else Color(0.08, 0.08, 0.08, 0.42), true)
+		ui.draw_rect(r, Color(1, 1, 1, 0.95) if on else Color(1, 1, 1, 0.55), false, 2.5)
+		var c: Vector2 = r.get_center()
+		var d: Vector2 = dirs[k]
+		var perp := Vector2(-d.y, d.x)
+		var pts := PackedVector2Array([c + d * 30.0, c - d * 20.0 + perp * 26.0, c - d * 20.0 - perp * 26.0])
+		ui.draw_colored_polygon(pts, Color(1, 1, 1, 0.9))
 
 func _draw_btn(font: Font, r: Rect2, label: String, active: bool, active_col: Color):
 	var bg = active_col if active else Color(0.08, 0.08, 0.08, 0.42)
