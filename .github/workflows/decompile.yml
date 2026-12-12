@@ -79,7 +79,7 @@ jobs:
             done
           fi
 
-      - name: Pasang Kontrol Sentuh Asli, Bahasa Indonesia & Credits Fenzy
+      - name: Pasang Kontrol Sentuh Adaptif, Bahasa Indonesia & Credits Fenzy
         run: |
           pip install -q deep-translator || true
           mkdir -p recovered/Scripts
@@ -90,10 +90,10 @@ jobs:
           var root_ctrl: Control
           var joy_draw: Control
           var joy_touch_id := -1
-          var joy_origin := Vector2(240, 830)
-          var joy_current := Vector2(240, 830)
+          var joy_origin := Vector2(180, 540)
+          var joy_current := Vector2(180, 540)
           var joy_vec := Vector2.ZERO
-          const JOY_RADIUS := 130.0
+          var joy_radius := 105.0
 
           var look_touch_id := -1
           var sprint_toggled := false
@@ -112,22 +112,20 @@ jobs:
           var btn_jump: Button
           var status_lbl: Label
 
-          func _make_btn(text_label: String, pos: Vector2, sz: Vector2, font_sz := 26) -> Button:
+          func _make_btn(text_label: String, font_sz := 22) -> Button:
           	var b := Button.new()
           	b.text = text_label
-          	b.position = pos
-          	b.size = sz
           	b.focus_mode = Control.FOCUS_NONE
           	b.mouse_filter = Control.MOUSE_FILTER_STOP
           	b.add_theme_font_size_override("font_size", font_sz)
           	var sb := StyleBoxFlat.new()
-          	sb.bg_color = Color(0.08, 0.08, 0.08, 0.65)
-          	sb.border_color = Color(1, 1, 1, 0.75)
+          	sb.bg_color = Color(0.08, 0.08, 0.08, 0.72)
+          	sb.border_color = Color(1, 1, 1, 0.85)
           	sb.set_border_width_all(2)
           	sb.set_corner_radius_all(10)
           	b.add_theme_stylebox_override("normal", sb)
           	var sb_p := sb.duplicate()
-          	sb_p.bg_color = Color(0.25, 0.65, 0.35, 0.85)
+          	sb_p.bg_color = Color(0.25, 0.65, 0.35, 0.9)
           	b.add_theme_stylebox_override("pressed", sb_p)
           	b.add_theme_stylebox_override("hover", sb)
           	root_ctrl.add_child(b)
@@ -148,40 +146,88 @@ jobs:
           	joy_draw.draw.connect(_on_draw_joy)
           	root_ctrl.add_child(joy_draw)
 
-          	btn_back = _make_btn("< KEMBALI", Vector2(40, 40), Vector2(230, 85), 28)
+          	btn_back = _make_btn("< KEMBALI", 24)
           	btn_back.pressed.connect(_go_back_to_menu)
 
-          	btn_skip = _make_btn("KETUK UNTUK LANJUT >>", Vector2(710, 920), Vector2(500, 90), 28)
+          	btn_skip = _make_btn("KETUK LAYAR UNTUK LANJUT >>", 24)
           	btn_skip.pressed.connect(_trigger_warning_skip)
 
-          	btn_esc = _make_btn("||", Vector2(1795, 30), Vector2(95, 80), 30)
+          	btn_esc = _make_btn("||", 24)
           	btn_esc.pressed.connect(_on_pause_pressed)
 
-          	btn_run = _make_btn("LARI", Vector2(90, 590), Vector2(145, 80), 26)
+          	btn_run = _make_btn("LARI", 20)
           	btn_run.pressed.connect(_on_run_pressed)
 
-          	btn_flash = _make_btn("SENTER", Vector2(255, 590), Vector2(155, 80), 26)
+          	btn_flash = _make_btn("SENTER", 20)
           	btn_flash.pressed.connect(_on_flash_pressed)
 
-          	btn_aim = _make_btn("BIDIK", Vector2(1700, 860), Vector2(175, 175), 30)
+          	btn_aim = _make_btn("BIDIK", 24)
           	btn_aim.pressed.connect(_on_aim_pressed)
 
-          	btn_snap = _make_btn("FOTO", Vector2(1500, 865), Vector2(165, 160), 30)
+          	btn_snap = _make_btn("FOTO", 24)
           	btn_snap.pressed.connect(_on_snap_pressed)
 
-          	btn_use = _make_btn("AMBIL", Vector2(1705, 665), Vector2(165, 145), 28)
+          	btn_use = _make_btn("AMBIL", 22)
           	btn_use.button_down.connect(_on_use_down)
           	btn_use.button_up.connect(_on_use_up)
 
-          	btn_jump = _make_btn("LOMPAT", Vector2(1510, 680), Vector2(165, 135), 26)
+          	btn_jump = _make_btn("LOMPAT", 20)
           	btn_jump.button_down.connect(_on_jump_down)
           	btn_jump.button_up.connect(_on_jump_up)
 
           	status_lbl = Label.new()
-          	status_lbl.position = Vector2(60, 150)
-          	status_lbl.add_theme_font_size_override("font_size", 24)
+          	status_lbl.position = Vector2(30, 110)
+          	status_lbl.add_theme_font_size_override("font_size", 20)
           	status_lbl.modulate = Color(1, 0.4, 0.4, 1)
           	root_ctrl.add_child(status_lbl)
+
+          	_layout_ui()
+
+          func _layout_ui():
+          	var w: float = max(root_ctrl.size.x, 640.0)
+          	var h: float = max(root_ctrl.size.y, 360.0)
+          	joy_radius = clamp(h * 0.14, 75.0, 130.0)
+
+          	btn_back.position = Vector2(24.0, 24.0)
+          	btn_back.size = Vector2(clamp(w * 0.15, 170.0, 240.0), clamp(h * 0.1, 60.0, 85.0))
+
+          	var skip_w: float = clamp(w * 0.36, 320.0, 520.0)
+          	var skip_h: float = clamp(h * 0.11, 64.0, 90.0)
+          	btn_skip.position = Vector2((w - skip_w) * 0.5, h - skip_h - 28.0)
+          	btn_skip.size = Vector2(skip_w, skip_h)
+
+          	var esc_sz := clamp(h * 0.09, 58.0, 82.0)
+          	btn_esc.position = Vector2(w - esc_sz - 24.0, 24.0)
+          	btn_esc.size = Vector2(esc_sz, esc_sz)
+
+          	var top_row_y: float = h - (joy_radius * 2.0) - clamp(h * 0.17, 95.0, 145.0)
+          	var sm_w: float = clamp(w * 0.09, 105.0, 150.0)
+          	var sm_h: float = clamp(h * 0.09, 54.0, 78.0)
+          	btn_run.position = Vector2(28.0, top_row_y)
+          	btn_run.size = Vector2(sm_w, sm_h)
+
+          	btn_flash.position = Vector2(28.0 + sm_w + 14.0, top_row_y)
+          	btn_flash.size = Vector2(sm_w + 10.0, sm_h)
+
+          	var big_sz: float = clamp(h * 0.19, 115.0, 170.0)
+          	var med_sz: float = clamp(h * 0.16, 100.0, 150.0)
+          	var margin: float = 24.0
+
+          	btn_aim.position = Vector2(w - big_sz - margin, h - big_sz - margin)
+          	btn_aim.size = Vector2(big_sz, big_sz)
+
+          	btn_snap.position = Vector2(w - big_sz - med_sz - margin - 16.0, h - med_sz - margin)
+          	btn_snap.size = Vector2(med_sz, med_sz)
+
+          	btn_use.position = Vector2(w - med_sz - margin, h - big_sz - med_sz - margin - 16.0)
+          	btn_use.size = Vector2(med_sz, med_sz * 0.85)
+
+          	btn_jump.position = Vector2(w - (med_sz * 2.0) - margin - 16.0, h - big_sz - (med_sz * 0.85) - margin - 16.0)
+          	btn_jump.size = Vector2(med_sz, med_sz * 0.8)
+
+          	if joy_touch_id == -1:
+          		joy_origin = Vector2(joy_radius + 45.0, h - joy_radius - 35.0)
+          		joy_current = joy_origin
 
           func _on_use_down():
           	Input.action_press("interact")
@@ -245,9 +291,7 @@ jobs:
           	return false
 
           func _process(_delta):
-          	if joy_touch_id == -1:
-          		joy_origin = Vector2(240, 840)
-          		joy_current = joy_origin
+          	_layout_ui()
 
           	var is_cred := _is_credits_scene()
           	var is_warn := _is_warning_scene()
@@ -287,6 +331,14 @@ jobs:
           	Engine.time_scale = 1.0
           	get_tree().change_scene_to_file("res://Scenes/main_menu.tscn")
 
+          func _resolve_next_scene() -> String:
+          	if warning_next_scene != "" and ResourceLoader.exists(warning_next_scene):
+          		return warning_next_scene
+          	for cand in ["res://Scenes/home_scene.tscn", "res://Scenes/home.tscn", "res://Scenes/main.tscn", "res://Scenes/level_1.tscn"]:
+          		if ResourceLoader.exists(cand):
+          			return cand
+          	return ""
+
           func _trigger_warning_skip():
           	if warning_skipping:
           		return
@@ -302,16 +354,21 @@ jobs:
           		ev.pressed = true
           		Input.parse_input_event(ev)
 
-          	await get_tree().create_timer(0.15).timeout
+          	await get_tree().create_timer(0.12).timeout
           	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "interact"]:
           		if InputMap.has_action(act):
           			Input.action_release(act)
 
-          	await get_tree().create_timer(0.25).timeout
+          	await get_tree().create_timer(0.2).timeout
           	if _is_warning_scene():
-          		var err := get_tree().change_scene_to_file(warning_next_scene)
+          		var target := _resolve_next_scene()
+          		if target == "":
+          			status_lbl.text = "Scene tujuan tidak ditemukan!"
+          			warning_skipping = false
+          			return
+          		var err := get_tree().change_scene_to_file(target)
           		if err != OK:
-          			status_lbl.text = "Gagal memuat scene: " + warning_next_scene + " (Error: " + str(err) + ")"
+          			status_lbl.text = "Gagal memuat " + target + " (Error: " + str(err) + ")"
           			warning_skipping = false
 
           func _on_pause_pressed():
@@ -353,20 +410,19 @@ jobs:
           	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
           		return
 
-          	var vp_size := get_viewport().get_visible_rect().size
-          	var scale_x := 1920.0 / max(vp_size.x, 1.0)
-          	var scale_y := 1080.0 / max(vp_size.y, 1.0)
-          	var pos := Vector2(event.position.x * scale_x, event.position.y * scale_y)
+          	var local_ev = root_ctrl.make_input_local(event)
+          	var pos: Vector2 = local_ev.position
+          	var w: float = max(root_ctrl.size.x, 640.0)
           	var idx: int = event.index
 
           	if event is InputEventScreenTouch:
           		if event.pressed:
-          			if pos.x < 800.0 and joy_touch_id == -1:
+          			if pos.x < w * 0.42 and joy_touch_id == -1:
           				joy_touch_id = idx
           				joy_origin = pos
           				joy_current = pos
           				_update_joystick()
-          			elif pos.x >= 800.0 and look_touch_id == -1:
+          			elif pos.x >= w * 0.42 and look_touch_id == -1:
           				look_touch_id = idx
           		else:
           			if idx == joy_touch_id:
@@ -388,10 +444,10 @@ jobs:
 
           func _update_joystick():
           	var diff := joy_current - joy_origin
-          	if diff.length() > JOY_RADIUS:
-          		diff = diff.normalized() * JOY_RADIUS
+          	if diff.length() > joy_radius:
+          		diff = diff.normalized() * joy_radius
           		joy_current = joy_origin + diff
-          	joy_vec = diff / JOY_RADIUS
+          	joy_vec = diff / joy_radius
           	if joy_vec.length() < 0.15:
           		joy_vec = Vector2.ZERO
           	_apply_move_actions()
@@ -424,9 +480,9 @@ jobs:
           		Input.action_release(act)
 
           func _on_draw_joy():
-          	joy_draw.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
-          	joy_draw.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
-          	joy_draw.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
+          	joy_draw.draw_circle(joy_origin, joy_radius, Color(0.1, 0.1, 0.1, 0.35))
+          	joy_draw.draw_arc(joy_origin, joy_radius, 0, TAU, 36, Color(1, 1, 1, 0.65), 3.0)
+          	joy_draw.draw_circle(joy_current, joy_radius * 0.38, Color(1, 1, 1, 0.55))
           EOF
 
           cat << 'EOF' > patch_project.py
@@ -619,16 +675,18 @@ jobs:
                       out_lines.append(f"{indent}{translate_id(st)}")
               dfile.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
 
-          # 6. Konfigurasi project.godot (Autoload TouchControls + GL Compatibility)
+          # 6. Konfigurasi project.godot (Wajib pasang TouchControls di [autoload] + GL Compatibility)
           p = Path("recovered/project.godot")
           text = p.read_text(encoding="utf-8")
           text = text.replace('config/features=PackedStringArray("4.3", "Forward Plus")', 'config/features=PackedStringArray("4.3", "GL Compatibility")')
 
           if "TouchControls=" not in text:
-              text = text.replace(
-                  'setting_script="*res://Scripts/settings.gd"',
-                  'setting_script="*res://Scripts/settings.gd"\nTouchControls="*res://Scripts/TouchControls.gd"'
-              )
+              if "[autoload]" in text:
+                  text = text.replace("[autoload]", '[autoload]\n\nTouchControls="*res://Scripts/TouchControls.gd"', 1)
+              else:
+                  text += '\n[autoload]\n\nTouchControls="*res://Scripts/TouchControls.gd"\n'
+
+          assert 'TouchControls="*res://Scripts/TouchControls.gd"' in text, "Gagal memasang TouchControls!"
 
           render_opts = (
               'textures/vram_compression/import_etc2_astc=true\n'
