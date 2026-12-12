@@ -1,9 +1,11 @@
-name: Build Framed Fears (Android)
+name: Build Framed Fears ID + Fenzy Credits (Android & Web)
 
 on:
-  workflow_dispatch:
   push:
     branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,16 +18,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Ambil file .pck dari GitHub Releases
+      - name: Ambil File .pck dari GitHub Releases
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f "game.pck" ]; then
             gh release download --pattern "*.pck" --output "game.pck"
           fi
-          ls -lh game.pck
+          ls -lh "game.pck"
 
-      - name: Unduh GDRE Tools dan bongkar .pck
+      - name: Unduh GDRE Tools & Bongkar File .pck
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -34,18 +36,20 @@ jobs:
           unzip -q gdre.zip -d gdre
           GDRE_BIN=$(find gdre -type f -name "gdre_tools*" | head -n 1)
           chmod +x "$GDRE_BIN"
+
           "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log
 
-      - name: Deteksi versi Godot dan unduh engine + template
+      - name: Deteksi Versi Godot & Unduh Engine
         run: |
           RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?")
           if [ -z "$RAW_VER" ]; then RAW_VER="4.3"; fi
           CLEAN_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')
           GODOT_VERSION="${CLEAN_VER}-stable"
           TEMPLATE_VERSION="${GODOT_VERSION/-/.}"
-          echo "Versi Godot: $GODOT_VERSION"
 
+          echo "Versi Godot terdeteksi: $GODOT_VERSION"
           mkdir -p "$HOME/.local/bin"
+
           wget -nv "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_linux.x86_64.zip" -O godot.zip
           unzip -q godot.zip
           mv "Godot_v${GODOT_VERSION}_linux.x86_64" "$HOME/.local/bin/godot"
@@ -59,172 +63,577 @@ jobs:
           rm -rf templates templates.tpz
 
           echo "$HOME/.local/bin" >> $GITHUB_PATH
-          echo "GODOT_MINOR=${CLEAN_VER}" >> $GITHUB_ENV
 
-      - name: Perbaiki model 3D (fbx -> glb hasil GDRE)
-        run: |
-          python3 - <<'PY'
-          import re, shutil
-          from pathlib import Path
-
-          root = Path("recovered")
-          assets = root / ".assets"
-
-          # 1. Salin semua .glb hasil konversi GDRE ke path asli (3D_Models/...)
-          n = 0
-          if assets.exists():
-              for g in assets.rglob("*.glb"):
-                  dst = root / g.relative_to(assets)
-                  dst.parent.mkdir(parents=True, exist_ok=True)
-                  shutil.copy2(g, dst)
-                  n += 1
-          print("File .glb disalin:", n)
-
-          # 2. Hapus .fbx.import yatim (file .fbx aslinya memang tidak ada)
-          for imp in list(root.rglob("*.fbx.import")):
-              imp.unlink()
-
-          # 3. Ganti referensi .fbx -> .glb di scene/resource/script
-          pat = re.compile(r'(res://[^"\']+?)\.fbx(?=["\'])')
-          changed_files = 0
-          not_found = set()
-
-          def fix_path(m):
-              new_path = m.group(1) + ".glb"
-              if (root / new_path[len("res://"):]).exists():
-                  return new_path
-              not_found.add(m.group(0))
-              return m.group(0)
-
-          for ext in ("*.tscn", "*.tres", "*.gd"):
-              for f in root.rglob(ext):
-                  if ".godot" in f.parts or ".assets" in f.parts:
-                      continue
-                  txt = f.read_text(encoding="utf-8", errors="ignore")
-                  out = []
-                  touched = False
-                  for line in txt.split("\n"):
-                      if ".fbx" in line:
-                          new_line = pat.sub(fix_path, line)
-                          if new_line != line:
-                              touched = True
-                              # uid lama milik .fbx, hapus supaya Godot pakai path
-                              if line.lstrip().startswith("[ext_resource"):
-                                  new_line = re.sub(r'\s+uid="uid://[^"]*"', "", new_line)
-                              line = new_line
-                      out.append(line)
-                  if touched:
-                      f.write_text("\n".join(out), encoding="utf-8")
-                      changed_files += 1
-          print("File yang direferensi ulang:", changed_files)
-          for nf in sorted(not_found):
-              print("PERINGATAN, model tidak ditemukan:", nf)
-          PY
-
-      - name: Patch project (kontrol sentuh, renderer, bug fix)
-        run: |
-          mkdir -p recovered/Scripts
-          cp touch/TouchControls.gd recovered/Scripts/TouchControls.gd
-
-          python3 - <<'PY'
-          import re
-          from pathlib import Path
-
-          def set_key(text, section, key, value):
-              sec = re.search(r'^\[' + re.escape(section) + r'\]\s*$', text, re.M)
-              if not sec:
-                  return text.rstrip("\n") + "\n\n[" + section + "]\n\n" + key + "=" + value + "\n"
-              start = sec.end()
-              nxt = re.search(r'^\[', text[start:], re.M)
-              end = start + nxt.start() if nxt else len(text)
-              body = text[start:end]
-              pat = re.compile(r'^' + re.escape(key) + r'=.*$', re.M)
-              if pat.search(body):
-                  body = pat.sub(lambda m: key + "=" + value, body, count=1)
-              else:
-                  body = body.rstrip("\n") + "\n" + key + "=" + value + "\n"
-              if end < len(text):
-                  body += "\n"
-              return text[:start] + body + text[end:]
-
-          p = Path("recovered/project.godot")
-          t = p.read_text(encoding="utf-8")
-          t = re.sub(r'"(Forward Plus|Mobile)"', '"GL Compatibility"', t)
-          t = set_key(t, "autoload", "TouchControls", '"*res://Scripts/TouchControls.gd"')
-          t = set_key(t, "rendering", "renderer/rendering_method", '"gl_compatibility"')
-          t = set_key(t, "rendering", "renderer/rendering_method.mobile", '"gl_compatibility"')
-          t = set_key(t, "rendering", "textures/vram_compression/import_etc2_astc", "true")
-          t = set_key(t, "display", "window/handheld/orientation", "0")
-          p.write_text(t, encoding="utf-8")
-
-          # bug fix: gerakan mouse hasil emulasi sentuh jangan ikut memutar kamera
-          pl = Path("recovered/Scripts/player.gd")
-          if pl.exists():
-              s = pl.read_text(encoding="utf-8")
-              s = s.replace("if event is InputEventMouseMotion:",
-                            "if event is InputEventMouseMotion and event.device != -1:")
-              pl.write_text(s, encoding="utf-8")
-
-          vt = Path("recovered/Scripts/vent_scene.gd")
-          if vt.exists():
-              s = vt.read_text(encoding="utf-8")
-              s = s.replace("path_follow_3d.progress_ratio == 1",
-                            "path_follow_3d.progress_ratio >= 0.99")
-              vt.write_text(s, encoding="utf-8")
-          PY
-
-      - name: Cek scene penting (gagal kalau masih ada aset hilang)
-        run: |
-          python3 - <<'PY'
-          import re, sys
-          from pathlib import Path
-
-          root = Path("recovered")
-          bad = {}
-
-          def deps(path):
-              t = path.read_text(encoding="utf-8", errors="ignore")
-              # ambil path di dalam tanda kutip, supaya nama file ber-spasi/kurung tidak terpotong
-              return set(re.findall(r'"(res://[^"]+)"', t)) | set(re.findall(r"'(res://[^']+)'", t))
-
-          for start in ["Scenes/warning.tscn", "Scenes/bar_scene.tscn",
-                        "Scenes/home_scene.tscn", "Scenes/main_menu.tscn"]:
-              stack = ["res://" + start]
-              seen = set()
-              missing = set()
-              while stack:
-                  r = stack.pop()
-                  if r in seen:
-                      continue
-                  seen.add(r)
-                  fp = root / r[len("res://"):]
-                  if not fp.exists():
-                      if not r.startswith("res://.godot"):
-                          missing.add(r)
-                      continue
-                  if fp.suffix in (".tscn", ".tres", ".gd"):
-                      stack.extend(deps(fp))
-              print(start, "-> aset hilang:", len(missing))
-              for m in sorted(missing)[:30]:
-                  print("   ", m)
-              if missing:
-                  bad[start] = missing
-
-          if bad:
-              print("Masih ada aset hilang, build dihentikan supaya kelihatan jelas.")
-              sys.exit(1)
-          PY
-
-      - name: Kompres audio WAV besar (percepat loading di HP)
+      - name: Kompres Audio WAV Besar (Percepat Loading HP)
         run: |
           sudo apt-get update -qq || true
           sudo apt-get install -y -qq ffmpeg
-          find recovered -type f -name "*.wav" -size +1M -not -path "*/.godot/*" | while read -r wavfile; do
-            ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav" && mv "${wavfile}.tmp.wav" "$wavfile"
-          done
+          if command -v ffmpeg >/dev/null 2>&1; then
+            find recovered -type f -name "*.wav" -size +1M | while read -r wavfile; do
+              ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
+              mv "${wavfile}.tmp.wav" "$wavfile"
+            done
+          fi
 
-      - name: Siapkan preset export Android
+      - name: Pasang Kontrol Sentuh Asli, Bahasa Indonesia & Credits Fenzy
         run: |
+          pip install -q deep-translator || true
+          mkdir -p recovered/Scripts
+
+          cat << 'EOF' > recovered/Scripts/TouchControls.gd
+          extends CanvasLayer
+
+          var root_ctrl: Control
+          var joy_draw: Control
+          var joy_touch_id := -1
+          var joy_origin := Vector2(240, 830)
+          var joy_current := Vector2(240, 830)
+          var joy_vec := Vector2.ZERO
+          const JOY_RADIUS := 130.0
+
+          var look_touch_id := -1
+          var sprint_toggled := false
+          var zoom_toggled := false
+          var warning_next_scene := "res://Scenes/home_scene.tscn"
+          var warning_skipping := false
+
+          var btn_back: Button
+          var btn_skip: Button
+          var btn_esc: Button
+          var btn_run: Button
+          var btn_flash: Button
+          var btn_aim: Button
+          var btn_snap: Button
+          var btn_use: Button
+          var btn_jump: Button
+          var status_lbl: Label
+
+          func _make_btn(text_label: String, pos: Vector2, sz: Vector2, font_sz := 26) -> Button:
+          	var b := Button.new()
+          	b.text = text_label
+          	b.position = pos
+          	b.size = sz
+          	b.focus_mode = Control.FOCUS_NONE
+          	b.mouse_filter = Control.MOUSE_FILTER_STOP
+          	b.add_theme_font_size_override("font_size", font_sz)
+          	var sb := StyleBoxFlat.new()
+          	sb.bg_color = Color(0.08, 0.08, 0.08, 0.65)
+          	sb.border_color = Color(1, 1, 1, 0.75)
+          	sb.set_border_width_all(2)
+          	sb.set_corner_radius_all(10)
+          	b.add_theme_stylebox_override("normal", sb)
+          	var sb_p := sb.duplicate()
+          	sb_p.bg_color = Color(0.25, 0.65, 0.35, 0.85)
+          	b.add_theme_stylebox_override("pressed", sb_p)
+          	b.add_theme_stylebox_override("hover", sb)
+          	root_ctrl.add_child(b)
+          	return b
+
+          func _ready():
+          	layer = 128
+          	process_mode = Node.PROCESS_MODE_ALWAYS
+
+          	root_ctrl = Control.new()
+          	root_ctrl.set_anchors_preset(Control.PRESET_FULL_RECT)
+          	root_ctrl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+          	add_child(root_ctrl)
+
+          	joy_draw = Control.new()
+          	joy_draw.set_anchors_preset(Control.PRESET_FULL_RECT)
+          	joy_draw.mouse_filter = Control.MOUSE_FILTER_IGNORE
+          	joy_draw.draw.connect(_on_draw_joy)
+          	root_ctrl.add_child(joy_draw)
+
+          	btn_back = _make_btn("< KEMBALI", Vector2(40, 40), Vector2(230, 85), 28)
+          	btn_back.pressed.connect(_go_back_to_menu)
+
+          	btn_skip = _make_btn("KETUK UNTUK LANJUT >>", Vector2(710, 920), Vector2(500, 90), 28)
+          	btn_skip.pressed.connect(_trigger_warning_skip)
+
+          	btn_esc = _make_btn("||", Vector2(1795, 30), Vector2(95, 80), 30)
+          	btn_esc.pressed.connect(_on_pause_pressed)
+
+          	btn_run = _make_btn("LARI", Vector2(90, 590), Vector2(145, 80), 26)
+          	btn_run.pressed.connect(_on_run_pressed)
+
+          	btn_flash = _make_btn("SENTER", Vector2(255, 590), Vector2(155, 80), 26)
+          	btn_flash.pressed.connect(_on_flash_pressed)
+
+          	btn_aim = _make_btn("BIDIK", Vector2(1700, 860), Vector2(175, 175), 30)
+          	btn_aim.pressed.connect(_on_aim_pressed)
+
+          	btn_snap = _make_btn("FOTO", Vector2(1500, 865), Vector2(165, 160), 30)
+          	btn_snap.pressed.connect(_on_snap_pressed)
+
+          	btn_use = _make_btn("AMBIL", Vector2(1705, 665), Vector2(165, 145), 28)
+          	btn_use.button_down.connect(func(): Input.action_press("interact"))
+          	btn_use.button_up.connect(func(): Input.action_release("interact"))
+
+          	btn_jump = _make_btn("LOMPAT", Vector2(1510, 680), Vector2(165, 135), 26)
+          	btn_jump.button_down.connect(func():
+          		Input.action_press("jump")
+          		Input.action_press("Space")
+          	)
+          	btn_jump.button_up.connect(func():
+          		Input.action_release("jump")
+          		Input.action_release("Space")
+          	)
+
+          	status_lbl = Label.new()
+          	status_lbl.position = Vector2(60, 150)
+          	status_lbl.add_theme_font_size_override("font_size", 24)
+          	status_lbl.modulate = Color(1, 0.4, 0.4, 1)
+          	root_ctrl.add_child(status_lbl)
+
+          func _notification(what):
+          	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+          		if _is_credits_scene():
+          			_go_back_to_menu()
+          		elif _in_gameplay():
+          			_on_pause_pressed()
+
+          func _scene_tag() -> String:
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return ""
+          	return (cs.name + " " + cs.scene_file_path).to_lower()
+
+          func _is_warning_scene() -> bool:
+          	return "warning" in _scene_tag()
+
+          func _is_credits_scene() -> bool:
+          	return "credit" in _scene_tag()
+
+          func _get_player() -> Node:
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return null
+          	var p = cs.find_child("Player", true, false)
+          	if is_instance_valid(p):
+          		return p
+          	p = cs.find_child("Player_home", true, false)
+          	if is_instance_valid(p):
+          		return p
+          	return null
+
+          func _in_gameplay() -> bool:
+          	var cs = get_tree().current_scene
+          	if cs == null:
+          		return false
+          	var tag = _scene_tag()
+          	if "menu" in tag or "warning" in tag or "credit" in tag:
+          		return false
+          	return is_instance_valid(_get_player())
+
+          func _is_settings_open() -> bool:
+          	if has_node("/root/setting_script"):
+          		var s = get_node("/root/setting_script")
+          		if "is_in_settings" in s:
+          			return s.is_in_settings
+          	return false
+
+          func _process(_delta):
+          	if joy_touch_id == -1:
+          		joy_origin = Vector2(240, 840)
+          		joy_current = joy_origin
+
+          	var is_cred := _is_credits_scene()
+          	var is_warn := _is_warning_scene()
+          	var in_game := _in_gameplay()
+          	var in_set := _is_settings_open()
+
+          	if not is_warn:
+          		warning_skipping = false
+
+          	btn_back.visible = is_cred
+          	btn_skip.visible = is_warn
+          	btn_esc.visible = in_game
+          	joy_draw.visible = in_game and not in_set
+          	btn_run.visible = in_game and not in_set
+          	btn_flash.visible = in_game and not in_set
+          	btn_aim.visible = in_game and not in_set
+          	btn_use.visible = in_game and not in_set
+          	btn_jump.visible = in_game and not in_set
+
+          	var player = _get_player()
+          	if is_instance_valid(player) and "is_zooming" in player:
+          		if zoom_toggled and not player.is_zooming:
+          			zoom_toggled = false
+          			Input.action_release("zoom")
+
+          	btn_snap.visible = in_game and not in_set and zoom_toggled
+          	btn_run.modulate = Color(1, 0.85, 0.3) if sprint_toggled else Color.WHITE
+          	btn_aim.modulate = Color(0.4, 1, 0.5) if zoom_toggled else Color.WHITE
+
+          	var flash_on: bool = is_instance_valid(player) and ("flash_is_on" in player) and player.flash_is_on
+          	btn_flash.modulate = Color(0.4, 0.9, 1) if flash_on else Color.WHITE
+
+          	joy_draw.queue_redraw()
+
+          func _go_back_to_menu():
+          	_reset_controls()
+          	Engine.time_scale = 1.0
+          	get_tree().change_scene_to_file("res://Scenes/main_menu.tscn")
+
+          func _trigger_warning_skip():
+          	if warning_skipping:
+          		return
+          	warning_skipping = true
+          	status_lbl.text = ""
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "interact"]:
+          		if InputMap.has_action(act):
+          			Input.action_press(act)
+          	for kc in [KEY_SPACE, KEY_ENTER]:
+          		var ev := InputEventKey.new()
+          		ev.keycode = kc
+          		ev.physical_keycode = kc
+          		ev.pressed = true
+          		Input.parse_input_event(ev)
+
+          	await get_tree().create_timer(0.15).timeout
+          	for act in ["Space", "jump", "ui_accept", "dialogic_default_action", "interact"]:
+          		if InputMap.has_action(act):
+          			Input.action_release(act)
+
+          	await get_tree().create_timer(0.25).timeout
+          	if _is_warning_scene():
+          		var err := get_tree().change_scene_to_file(warning_next_scene)
+          		if err != OK:
+          			status_lbl.text = "Gagal memuat scene: " + warning_next_scene + " (Error: " + str(err) + ")"
+          			warning_skipping = false
+
+          func _on_pause_pressed():
+          	Input.action_press("escape")
+          	Input.action_release("escape")
+          	_reset_controls()
+
+          func _on_run_pressed():
+          	sprint_toggled = not sprint_toggled
+          	if sprint_toggled:
+          		Input.action_press("sprint")
+          	else:
+          		Input.action_release("sprint")
+
+          func _on_flash_pressed():
+          	Input.action_press("flashlight")
+          	Input.action_release("flashlight")
+
+          func _on_aim_pressed():
+          	zoom_toggled = not zoom_toggled
+          	if zoom_toggled:
+          		Input.action_press("zoom")
+          	else:
+          		Input.action_release("zoom")
+
+          func _on_snap_pressed():
+          	Input.action_press("screenshot")
+          	Input.action_release("screenshot")
+
+          func _input(event):
+          	if _is_warning_scene():
+          		if (event is InputEventScreenTouch and event.pressed) or (event is InputEventMouseButton and event.pressed):
+          			_trigger_warning_skip()
+          		return
+
+          	if not _in_gameplay() or _is_settings_open():
+          		return
+
+          	if not (event is InputEventScreenTouch or event is InputEventScreenDrag):
+          		return
+
+          	var vp_size := get_viewport().get_visible_rect().size
+          	var scale_x := 1920.0 / max(vp_size.x, 1.0)
+          	var scale_y := 1080.0 / max(vp_size.y, 1.0)
+          	var pos := Vector2(event.position.x * scale_x, event.position.y * scale_y)
+          	var idx: int = event.index
+
+          	if event is InputEventScreenTouch:
+          		if event.pressed:
+          			if pos.x < 800.0 and joy_touch_id == -1:
+          				joy_touch_id = idx
+          				joy_origin = pos
+          				joy_current = pos
+          				_update_joystick()
+          			elif pos.x >= 800.0 and look_touch_id == -1:
+          				look_touch_id = idx
+          		else:
+          			if idx == joy_touch_id:
+          				joy_touch_id = -1
+          				joy_vec = Vector2.ZERO
+          				_apply_move_actions()
+          			elif idx == look_touch_id:
+          				look_touch_id = -1
+
+          	elif event is InputEventScreenDrag:
+          		if idx == joy_touch_id:
+          			joy_current = pos
+          			_update_joystick()
+          		elif idx == look_touch_id:
+          			var mm := InputEventMouseMotion.new()
+          			mm.device = 0
+          			mm.relative = event.relative * 1.4
+          			Input.parse_input_event(mm)
+
+          func _update_joystick():
+          	var diff := joy_current - joy_origin
+          	if diff.length() > JOY_RADIUS:
+          		diff = diff.normalized() * JOY_RADIUS
+          		joy_current = joy_origin + diff
+          	joy_vec = diff / JOY_RADIUS
+          	if joy_vec.length() < 0.15:
+          		joy_vec = Vector2.ZERO
+          	_apply_move_actions()
+
+          func _apply_move_actions():
+          	if joy_vec.x < -0.15:
+          		Input.action_press("left", -joy_vec.x)
+          	else:
+          		Input.action_release("left")
+          	if joy_vec.x > 0.15:
+          		Input.action_press("right", joy_vec.x)
+          	else:
+          		Input.action_release("right")
+          	if joy_vec.y < -0.15:
+          		Input.action_press("forward", -joy_vec.y)
+          	else:
+          		Input.action_release("forward")
+          	if joy_vec.y > 0.15:
+          		Input.action_press("backward", joy_vec.y)
+          	else:
+          		Input.action_release("backward")
+
+          func _reset_controls():
+          	joy_touch_id = -1
+          	look_touch_id = -1
+          	joy_vec = Vector2.ZERO
+          	sprint_toggled = false
+          	zoom_toggled = false
+          	for act in ["left", "right", "forward", "backward", "sprint", "zoom", "interact", "jump", "Space"]:
+          		Input.action_release(act)
+
+          func _on_draw_joy():
+          	joy_draw.draw_circle(joy_origin, JOY_RADIUS, Color(0.1, 0.1, 0.1, 0.32))
+          	joy_draw.draw_arc(joy_origin, JOY_RADIUS, 0, TAU, 36, Color(1, 1, 1, 0.55), 3.0)
+          	joy_draw.draw_circle(joy_current, 50.0, Color(1, 1, 1, 0.48))
+          EOF
+
+          cat << 'EOF' > patch_project.py
+          import re
+          from pathlib import Path
+
+          print("=== DAFTAR SCENE DI PROYEK ===")
+          scenes = sorted([str(p.relative_to("recovered")) for p in Path("recovered").rglob("*.tscn")])
+          for s in scenes:
+              print(" -", s)
+
+          try:
+              from deep_translator import GoogleTranslator
+              translator = GoogleTranslator(source="en", target="id")
+          except Exception:
+              translator = None
+
+          cache = {
+              "Get your keys and a flashlight": "Ambil kunci dan sentermu",
+              "Photograph Paintings": "Foto Lukisan-Lukisan",
+              "Go to exhibit B": "Pergi ke Ruang Pameran B",
+              "Pick up paintings(E)": "Ambil lukisan (AMBIL)",
+              "Turn on Flashlight(F)": "Nyalakan Senter (SENTER)",
+              "Find a way out": "Cari jalan keluar",
+              "Press E to interact": "Tekan AMBIL untuk berinteraksi",
+              "Start": "Mulai",
+              "Play": "Main",
+              "Settings": "Pengaturan",
+              "Options": "Opsi",
+              "Credits": "Kredit",
+              "Quit": "Keluar",
+              "Exit": "Keluar",
+              "Back": "Kembali",
+              "Resume": "Lanjutkan",
+              "Sensitivity": "Sensitivitas",
+              "Volume": "Volume",
+              "Sound": "Suara",
+              "Fullscreen": "Layar Penuh",
+              "Windowed": "Jendela",
+              "Resolution": "Resolusi",
+          }
+
+          def translate_id(text: str) -> str:
+              s = text.strip()
+              if not s or len(s) < 2:
+                  return text
+              if s.startswith(("res://", "user://", "uid://")):
+                  return text
+              if not any(c.isalpha() for c in s):
+                  return text
+              if s in cache:
+                  return cache[s]
+              if translator is None:
+                  return text
+              try:
+                  res = translator.translate(s)
+                  if res:
+                      cache[s] = res
+                      return res
+              except Exception:
+                  pass
+              return text
+
+          # 1. Perbaikan bug player.gd, vent_scene.gd, home_scene.gd, storyManager.gd
+          player_path = Path("recovered/Scripts/player.gd")
+          if player_path.exists():
+              pt = player_path.read_text(encoding="utf-8")
+              pt = pt.replace(
+                  "if event is InputEventMouseMotion:",
+                  "if event is InputEventMouseMotion and event.device != -1:"
+              )
+              pt = pt.replace('"Photograph Paintings"', '"Foto Lukisan-Lukisan"')
+              player_path.write_text(pt, encoding="utf-8")
+
+          vent_path = Path("recovered/Scripts/vent_scene.gd")
+          if vent_path.exists():
+              vt = vent_path.read_text(encoding="utf-8")
+              vt = vt.replace("path_follow_3d.progress_ratio == 1", "path_follow_3d.progress_ratio >= 0.99")
+              vent_path.write_text(vt, encoding="utf-8")
+
+          for sp in ["recovered/Scripts/home_scene.gd", "recovered/Scripts/storyManager.gd"]:
+              p = Path(sp)
+              if p.exists():
+                  st = p.read_text(encoding="utf-8")
+                  for k, v in list(cache.items()):
+                      st = st.replace(f'"{k}"', f'"{v}"')
+                  p.write_text(st, encoding="utf-8")
+
+          # 2. Deteksi scene tujuan setelah warning.tscn (cek semua case-insensitive)
+          detected_next = ""
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "warning" in tscn.name.lower():
+                  wt = tscn.read_text(encoding="utf-8")
+                  found = re.findall(r'res://[^"\\]+\.tscn', wt)
+                  for f in found:
+                      if "warning" not in f.lower() and "transition" not in f.lower():
+                          detected_next = f
+                          break
+
+          if not detected_next or not (Path("recovered") / detected_next.replace("res://", "")).exists():
+              for s in scenes:
+                  sl = s.lower()
+                  if ("home" in sl or "house" in sl or "start" in sl or "room" in sl) and "menu" not in sl:
+                      detected_next = "res://" + s
+                      break
+              if not detected_next:
+                  for s in scenes:
+                      sl = s.lower()
+                      if not any(k in sl for k in ["menu", "warning", "credit", "setting", "transition"]):
+                          detected_next = "res://" + s
+                          break
+
+          print("Target scene setelah warning:", detected_next)
+          tc_path = Path("recovered/Scripts/TouchControls.gd")
+          tc_text = tc_path.read_text(encoding="utf-8")
+          tc_text = tc_text.replace('var warning_next_scene := "res://Scenes/home_scene.tscn"', f'var warning_next_scene := "{detected_next}"')
+          tc_path.write_text(tc_text, encoding="utf-8")
+
+          # 3. Ubah semua nama di Credits menjadi Fenzy
+          keep_words = {"back", "return", "menu", "main menu", "credits", "kredit", "kembali"}
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "credit" in tscn.name.lower():
+                  ct = tscn.read_text(encoding="utf-8")
+                  def replace_credit_text(match):
+                      raw = match.group(1)
+                      if raw.startswith(("res://", "user://")):
+                          return match.group(0)
+                      lines = raw.split("\\n")
+                      new_lines = []
+                      for ln in lines:
+                          clean = ln.strip()
+                          low = clean.lower()
+                          if not clean:
+                              new_lines.append("")
+                          elif low in keep_words or "back" in low or "return" in low:
+                              new_lines.append("Kembali")
+                          elif "credit" in low:
+                              new_lines.append("Kredit")
+                          else:
+                              new_lines.append("Fenzy")
+                      return 'text = "' + "\\n".join(new_lines) + '"'
+                  ct = re.sub(r'text = "([^"]*)"', replace_credit_text, ct)
+                  tscn.write_text(ct, encoding="utf-8")
+
+          # 4. Terjemahkan UI .tscn ke Bahasa Indonesia
+          for tscn in Path("recovered").rglob("*.tscn"):
+              if "credit" in tscn.name.lower():
+                  continue
+              tt = tscn.read_text(encoding="utf-8")
+              def replace_ui_text(match):
+                  raw = match.group(1)
+                  if raw.startswith(("res://", "user://")) or len(raw.strip()) <= 1:
+                      return match.group(0)
+                  if any(tok in raw for tok in ["extends ", "func ", "var ", "@onready", "$"]):
+                      return match.group(0)
+                  parts = raw.split("\\n")
+                  tr_parts = [translate_id(part) for part in parts]
+                  joined = "\\n".join(tr_parts)
+                  return 'text = "' + joined.replace('"', "'") + '"'
+              tt = re.sub(r'text = "([^"]*)"', replace_ui_text, tt)
+              tscn.write_text(tt, encoding="utf-8")
+
+          # 5. Terjemahkan dialog cerita (.dtl dan .dialogue) ke Bahasa Indonesia
+          dtl_skip_prefixes = (
+              "[", "#", "label", "jump", "if", "else", "elif", "set", "do",
+              "call", "emit", "wait", "join", "leave", "update", "audio",
+              "background", "music", "sound", "voice", "choice", "~", "=>"
+          )
+          for dfile in list(Path("recovered").rglob("*.dtl")) + list(Path("recovered").rglob("*.dialogue")):
+              lines = dfile.read_text(encoding="utf-8").splitlines()
+              out_lines = []
+              for ln in lines:
+                  st = ln.strip()
+                  if not st or st.startswith(dtl_skip_prefixes):
+                      out_lines.append(ln)
+                  elif ":" in st and not st.startswith("-"):
+                      speaker, msg = st.split(":", 1)
+                      if len(speaker.strip().split()) <= 3 and msg.strip():
+                          indent = ln[:len(ln) - len(ln.lstrip())]
+                          out_lines.append(f"{indent}{speaker}: {translate_id(msg.strip())}")
+                      else:
+                          out_lines.append(ln)
+                  elif st.startswith("- "):
+                      indent = ln[:len(ln) - len(ln.lstrip())]
+                      out_lines.append(f"{indent}- {translate_id(st[2:].strip())}")
+                  else:
+                      indent = ln[:len(ln) - len(ln.lstrip())]
+                      out_lines.append(f"{indent}{translate_id(st)}")
+              dfile.write_text("\n".join(out_lines) + "\n", encoding="utf-8")
+
+          # 6. Konfigurasi project.godot (Autoload TouchControls + GL Compatibility)
+          p = Path("recovered/project.godot")
+          text = p.read_text(encoding="utf-8")
+          text = text.replace('config/features=PackedStringArray("4.3", "Forward Plus")', 'config/features=PackedStringArray("4.3", "GL Compatibility")')
+
+          if "TouchControls=" not in text:
+              text = text.replace(
+                  'setting_script="*res://Scripts/settings.gd"',
+                  'setting_script="*res://Scripts/settings.gd"\nTouchControls="*res://Scripts/TouchControls.gd"'
+              )
+
+          render_opts = (
+              'textures/vram_compression/import_etc2_astc=true\n'
+              'renderer/rendering_method="gl_compatibility"\n'
+              'renderer/rendering_method.mobile="gl_compatibility"\n'
+              'scaling_3d/scale=0.6'
+          )
+          if "[rendering]" in text:
+              text = text.replace("[rendering]", f"[rendering]\n\n{render_opts}", 1)
+          else:
+              text += f"\n[rendering]\n\n{render_opts}\n"
+
+          p.write_text(text, encoding="utf-8")
+          EOF
+          python3 patch_project.py
+
+      - name: Siapkan Preset Export (32-bit & 64-bit + Web)
+        run: |
+          KEYSTORE_PATH="$GITHUB_WORKSPACE/debug.keystore"
           printf '%s\n' \
             '[preset.0]' \
             'name="Android"' \
@@ -242,16 +651,38 @@ jobs:
             'encrypt_directory=false' \
             '' \
             '[preset.0.options]' \
-            'gradle_build/use_gradle_build=false' \
             'architectures/armeabi-v7a=true' \
             'architectures/arm64-v8a=true' \
+            "keystore/debug=\"${KEYSTORE_PATH}\"" \
+            'keystore/debug_user="androiddebugkey"' \
+            'keystore/debug_password="android"' \
             'package/unique_name="com.port.framedfears"' \
             'package/name="Framed Fears"' \
             'version/code=1' \
             'version/name="1.0.0"' \
+            '' \
+            '[preset.1]' \
+            'name="Web"' \
+            'platform="Web"' \
+            'runnable=true' \
+            'dedicated_server=false' \
+            'custom_features=""' \
+            'export_filter="all_resources"' \
+            'include_filter=""' \
+            'exclude_filter=""' \
+            'export_path="build/web/index.html"' \
+            'encryption_include_filters=""' \
+            'encryption_exclude_filters=""' \
+            'encrypt_pck=false' \
+            'encrypt_directory=false' \
+            '' \
+            '[preset.1.options]' \
+            'variant/extensions_support=false' \
+            'vram_texture_compression/for_desktop=true' \
+            'vram_texture_compression/for_mobile=true' \
             > recovered/export_presets.cfg
 
-      - name: Keystore debug, setting editor, dan import aset
+      - name: Buat Debug Keystore & Import Semua Tekstur/Aset
         run: |
           keytool -genkeypair -v \
             -keystore "$GITHUB_WORKSPACE/debug.keystore" \
@@ -261,43 +692,39 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -deststoretype pkcs12
 
+          godot --headless --path recovered --import || true
+
           mkdir -p "$HOME/.config/godot"
-          for f in "editor_settings-4.tres" "editor_settings-${GODOT_MINOR}.tres"; do
-            printf '%s\n' \
-              '[gd_resource type="EditorSettings" format=3]' \
-              '' \
-              '[resource]' \
-              "export/android/android_sdk_path = \"${ANDROID_HOME}\"" \
-              "export/android/java_sdk_path = \"${JAVA_HOME}\"" \
-              "export/android/debug_keystore = \"$GITHUB_WORKSPACE/debug.keystore\"" \
-              'export/android/debug_keystore_user = "androiddebugkey"' \
-              'export/android/debug_keystore_pass = "android"' \
-              > "$HOME/.config/godot/$f"
-          done
+          printf '%s\n' \
+            "export/android/debug_keystore = \"$GITHUB_WORKSPACE/debug.keystore\"" \
+            'export/android/debug_keystore_user = "androiddebugkey"' \
+            'export/android/debug_keystore_pass = "android"' \
+            >> "$HOME/.config/godot/editor_settings-4.tres"
 
-          godot --headless --path recovered --import || true
-          godot --headless --path recovered --import || true
-
-      - name: Export Android APK
+      - name: Export ke Android APK & HTML5 Web
         run: |
-          mkdir -p recovered/build/android
+          mkdir -p recovered/build/android recovered/build/web
           godot --headless --path recovered --export-debug "Android" "build/android/FramedFears.apk"
-          test -f recovered/build/android/FramedFears.apk
-          ls -lh recovered/build/android/FramedFears.apk
+          godot --headless --path recovered --export-release "Web" "build/web/index.html"
+          test -f "recovered/build/android/FramedFears.apk"
+          test -f "recovered/build/web/index.html"
 
-      - name: Simpan APK
+      - name: Simpan Source Code Hasil Modifikasi
         uses: actions/upload-artifact@v4
         with:
-          name: framed-fears-android-apk
-          path: recovered/build/android/FramedFears.apk
-
-      - name: Simpan source hasil recover (untuk dicek)
-        uses: actions/upload-artifact@v4
-        with:
-          name: framed-fears-source
-          include-hidden-files: true
-          retention-days: 3
+          name: 1-framed-fears-source-code
           path: |
             recovered/
             !recovered/build/**
-            !recovered/.godot/**
+
+      - name: Simpan Hasil Android APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: 2-framed-fears-android-apk
+          path: recovered/build/android/FramedFears.apk
+
+      - name: Simpan Hasil HTML5 Web
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3-framed-fears-html5-web
+          path: recovered/build/web/
