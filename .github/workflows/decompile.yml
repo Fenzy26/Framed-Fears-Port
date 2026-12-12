@@ -236,6 +236,9 @@ jobs:
                          'if event is InputEventMouseMotion and not OS.has_feature("mobile") and event.device != -1:', s)
               if "func touch_look(" not in s:
                   s = s.rstrip("\n") + "\n" + look_fn % extra
+              # daftarkan pemain ke grup supaya TouchControls pasti menemukannya
+              if 'add_to_group("touch_player")' not in s:
+                  s = re.sub(r'(func _ready\(\)[^\n]*:\n)', lambda mm: mm.group(1) + '\tadd_to_group("touch_player")\n', s, count=1)
               f.write_text(s, encoding="utf-8")
               print("Kamera sentuh dipasang:", fname)
 
