@@ -275,6 +275,71 @@ jobs:
                           imp.write_text(s.replace("process/size_limit=0", "process/size_limit=1024"), encoding="utf-8")
                           cnt += 1
           print("Tekstur dibatasi 1024px:", cnt)
+
+          # ---------- 4. Optimasi scene (CPU/GPU) ----------
+          def edit_scene(rel, fn):
+              f = root / rel
+              if not f.exists():
+                  return
+              s = f.read_text(encoding="utf-8", errors="ignore")
+              s2 = fn(s)
+              if s2 != s:
+                  f.write_text(s2, encoding="utf-8")
+                  print("Scene dioptimasi:", rel)
+
+          def fix_trees(s):
+              # 210 pohon memanggil look_at() tiap frame lewat script -> ganti billboard bawaan GPU
+              m = re.search(r'\[ext_resource [^\]]*look_at_player\.gd" id="([^"]+)"\]', s)
+              if not m:
+                  return s
+              return s.replace('script = ExtResource("%s")' % m.group(1),
+                               'billboard = 2\nalpha_cut = 1\nvisibility_range_end = 45.0')
+
+          def fade_lights(s):
+              if "distance_fade_enabled" in s:
+                  return s
+              out = []
+              for line in s.split("\n"):
+                  out.append(line)
+                  if line.startswith("[node ") and ('type="SpotLight3D"' in line or 'type="OmniLight3D"' in line) \
+                          and 'name="Flashlight"' not in line:
+                      out += ["distance_fade_enabled = true", "distance_fade_begin = 22.0", "distance_fade_length = 4.0"]
+              return "\n".join(out)
+
+          def set_far(val):
+              def fn(s):
+                  out = []
+                  for line in s.split("\n"):
+                      out.append(line)
+                      if line.startswith("[node ") and 'type="Camera3D"' in line:
+                          out.append("far = %s" % val)
+                  return "\n".join(out) if "\nfar = " not in s else s
+              return fn
+
+          def add_fog(s):
+              if "fog_enabled" in s:
+                  return s
+              out = []
+              for line in s.split("\n"):
+                  out.append(line)
+                  if line.startswith('[sub_resource type="Environment"'):
+                      out += ["fog_enabled = true", "fog_light_color = Color(0.03, 0.04, 0.06, 1)", "fog_density = 0.02"]
+              return "\n".join(out)
+
+          for scene in root.glob("Scenes/*.tscn"):
+              edit_scene("Scenes/" + scene.name, fix_trees)
+          edit_scene("Scenes/city.tscn", fade_lights)
+          edit_scene("Scenes/city.tscn", add_fog)
+          edit_scene("Scenes/player_home.tscn", set_far(80.0))
+          edit_scene("Scenes/player.tscn", set_far(100.0))
+
+          p = root / "project.godot"
+          t = p.read_text(encoding="utf-8")
+          t = set_key(t, "physics", "common/physics_ticks_per_second", "30")
+          t = set_key(t, "physics", "common/max_physics_steps_per_frame", "2")
+          t = set_key(t, "rendering", "textures/default_filters/anisotropic_filtering_level", "0")
+          t = set_key(t, "rendering", "textures/default_filters/use_nearest_mipmap_filter", "true")
+          p.write_text(t, encoding="utf-8")
           PY
 
       - name: Cek scene penting (gagal kalau masih ada aset hilang)
