@@ -34,10 +34,14 @@ jobs:
           GDRE_URL=$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" https://api.github.com/repos/GDRETools/gdsdecomp/releases/latest | grep -oE 'https://[^"]+linux\.zip' | head -n 1)
           wget -nv "$GDRE_URL" -O gdre.zip
           unzip -q gdre.zip -d gdre
-          GDRE_BIN=$(find gdre -type f -name "gdre_tools*" | head -n 1)
+          ls -la gdre
+          GDRE_BIN=$(find gdre -type f \( -name "gdre_tools.x86_64" -o -name "gdre_tools" \) ! -name "*.pck" | head -n 1)
+          echo "Binary GDRE dipilih: $GDRE_BIN"
+          test -n "$GDRE_BIN"
           chmod +x "$GDRE_BIN"
 
-          "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log || true
+          "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" > recover.log 2>&1 || true
+          tail -n 30 recover.log
           test -f "recovered/project.godot"
 
       - name: Deteksi Versi Godot & Unduh Engine
@@ -73,7 +77,7 @@ jobs:
           sudo apt-get update -qq || true
           sudo apt-get install -y -qq ffmpeg || true
           if command -v ffmpeg >/dev/null 2>&1; then
-            find recovered -type f -name "*.wav" -size +1M | while read -r wavfile; do
+            find recovered -type f -name "*.wav" -size +1M | while IFS= read -r wavfile; do
               ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
               mv "${wavfile}.tmp.wav" "$wavfile"
             done
@@ -98,6 +102,7 @@ jobs:
           var look_touch_id := -1
           var sprint_toggled := false
           var zoom_toggled := false
+          var menu_scene_path := "res://Scenes/main_menu.tscn"
           var warning_next_scene := "res://Scenes/home_scene.tscn"
           var warning_skipping := false
 
@@ -189,9 +194,9 @@ jobs:
           	joy_radius = clamp(h * 0.14, 75.0, 130.0)
 
           	btn_back.position = Vector2(24.0, 24.0)
-          	btn_back.size = Vector2(clamp(w * 0.15, 170.0, 240.0), clamp(h * 0.1, 60.0, 85.0))
+          	btn_back.size = Vector2(clamp(w * 0.16, 170.0, 240.0), clamp(h * 0.1, 60.0, 85.0))
 
-          	var skip_w: float = clamp(w * 0.36, 320.0, 520.0)
+          	var skip_w: float = clamp(w * 0.42, 340.0, 540.0)
           	var skip_h: float = clamp(h * 0.11, 64.0, 90.0)
           	btn_skip.position = Vector2((w - skip_w) * 0.5, h - skip_h - 28.0)
           	btn_skip.size = Vector2(skip_w, skip_h)
@@ -329,7 +334,13 @@ jobs:
           func _go_back_to_menu():
           	_reset_controls()
           	Engine.time_scale = 1.0
-          	get_tree().change_scene_to_file("res://Scenes/main_menu.tscn")
+          	var target := menu_scene_path
+          	if not ResourceLoader.exists(target):
+          		for cand in ["res://Scenes/main_menu.tscn", "res://Scenes/MainMenu.tscn", "res://Scenes/menu.tscn"]:
+          			if ResourceLoader.exists(cand):
+          				target = cand
+          				break
+          	get_tree().change_scene_to_file(target)
 
           func _resolve_next_scene() -> String:
           	if warning_next_scene != "" and ResourceLoader.exists(warning_next_scene):
@@ -573,7 +584,13 @@ jobs:
                       st = st.replace(f'"{k}"', f'"{v}"')
                   p.write_text(st, encoding="utf-8")
 
-          # 2. Deteksi scene tujuan setelah warning.tscn
+          # 2. Deteksi scene menu & scene tujuan setelah warning.tscn
+          detected_menu = "res://Scenes/main_menu.tscn"
+          for s in scenes:
+              if "menu" in s.lower():
+                  detected_menu = "res://" + s
+                  break
+
           detected_next = ""
           for tscn in Path("recovered").rglob("*.tscn"):
               if "warning" in tscn.name.lower():
@@ -597,9 +614,11 @@ jobs:
                           detected_next = "res://" + s
                           break
 
+          print("Menu utama terdeteksi:", detected_menu)
           print("Target scene setelah warning:", detected_next)
           tc_path = Path("recovered/Scripts/TouchControls.gd")
           tc_text = tc_path.read_text(encoding="utf-8")
+          tc_text = tc_text.replace('var menu_scene_path := "res://Scenes/main_menu.tscn"', f'var menu_scene_path := "{detected_menu}"')
           tc_text = tc_text.replace('var warning_next_scene := "res://Scenes/home_scene.tscn"', f'var warning_next_scene := "{detected_next}"')
           tc_path.write_text(tc_text, encoding="utf-8")
 
@@ -764,7 +783,7 @@ jobs:
             -dname "CN=Android Debug,O=Android,C=US" \
             -deststoretype pkcs12
 
-          godot --headless --path recovered --import || true
+          timeout 300 godot --headless --path recovered --import || true
 
           mkdir -p "$HOME/.config/godot"
           printf '%s\n' \
