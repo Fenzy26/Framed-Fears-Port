@@ -253,7 +253,7 @@ jobs:
           t = set_key(t, "rendering", "lights_and_shadows/directional_shadow/soft_shadow_filter_quality", "0")
           t = set_key(t, "rendering", "lights_and_shadows/positional_shadow/soft_shadow_filter_quality", "0")
           t = set_key(t, "rendering", "mesh_lod/lod_change/threshold_pixels", "4.0")
-          t = set_key(t, "rendering", "limits/opengl/max_lights_per_object", "4")
+          t = set_key(t, "rendering", "limits/opengl/max_lights_per_object", "8")
           p.write_text(t, encoding="utf-8")
 
           # matikan glow (berat di GPU HP)
@@ -303,7 +303,7 @@ jobs:
                   out.append(line)
                   if line.startswith("[node ") and ('type="SpotLight3D"' in line or 'type="OmniLight3D"' in line) \
                           and 'name="Flashlight"' not in line:
-                      out += ["distance_fade_enabled = true", "distance_fade_begin = 22.0", "distance_fade_length = 4.0"]
+                      out += ["distance_fade_enabled = true", "distance_fade_begin = 18.0", "distance_fade_length = 4.0"]
               return "\n".join(out)
 
           def set_far(val):
@@ -323,7 +323,8 @@ jobs:
               for line in s.split("\n"):
                   out.append(line)
                   if line.startswith('[sub_resource type="Environment"'):
-                      out += ["fog_enabled = true", "fog_light_color = Color(0.03, 0.04, 0.06, 1)", "fog_density = 0.02"]
+                      out += ["fog_enabled = true", "fog_light_color = Color(0.03, 0.04, 0.06, 1)", "fog_density = 0.008",
+                    "ambient_light_source = 2", "ambient_light_color = Color(0.1, 0.11, 0.16, 1)", "ambient_light_energy = 1.0"]
               return "\n".join(out)
 
           for scene in root.glob("Scenes/*.tscn"):
