@@ -37,11 +37,15 @@ jobs:
           GDRE_BIN=$(find gdre -type f -name "gdre_tools*" | head -n 1)
           chmod +x "$GDRE_BIN"
 
-          "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log
+          "$GDRE_BIN" --headless --recover="game.pck" --output="./recovered" | tee recover.log || true
+          test -f "recovered/project.godot"
 
       - name: Deteksi Versi Godot & Unduh Engine
         run: |
-          RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?")
+          RAW_VER=$(grep -oE "(Detected Engine Version:|Godot) [0-9]+\.[0-9]+(\.[0-9]+)?" recover.log | head -n 1 | grep -oE "[0-9]+\.[0-9]+(\.[0-9]+)?" || true)
+          if [ -z "$RAW_VER" ] && [ -f "recovered/project.godot" ]; then
+            RAW_VER=$(grep -oE 'config/features=PackedStringArray\("[0-9]+\.[0-9]+' recovered/project.godot | grep -oE '[0-9]+\.[0-9]+' | head -n 1 || true)
+          fi
           if [ -z "$RAW_VER" ]; then RAW_VER="4.3"; fi
           CLEAN_VER=$(echo "$RAW_VER" | sed -E 's/^([0-9]+\.[0-9]+)\.0$/\1/')
           GODOT_VERSION="${CLEAN_VER}-stable"
@@ -67,7 +71,7 @@ jobs:
       - name: Kompres Audio WAV Besar (Percepat Loading HP)
         run: |
           sudo apt-get update -qq || true
-          sudo apt-get install -y -qq ffmpeg
+          sudo apt-get install -y -qq ffmpeg || true
           if command -v ffmpeg >/dev/null 2>&1; then
             find recovered -type f -name "*.wav" -size +1M | while read -r wavfile; do
               ffmpeg -y -v error -i "$wavfile" -ac 1 -ar 22050 -sample_fmt s16 "${wavfile}.tmp.wav"
@@ -166,24 +170,32 @@ jobs:
           	btn_snap.pressed.connect(_on_snap_pressed)
 
           	btn_use = _make_btn("AMBIL", Vector2(1705, 665), Vector2(165, 145), 28)
-          	btn_use.button_down.connect(func(): Input.action_press("interact"))
-          	btn_use.button_up.connect(func(): Input.action_release("interact"))
+          	btn_use.button_down.connect(_on_use_down)
+          	btn_use.button_up.connect(_on_use_up)
 
           	btn_jump = _make_btn("LOMPAT", Vector2(1510, 680), Vector2(165, 135), 26)
-          	btn_jump.button_down.connect(func():
-          		Input.action_press("jump")
-          		Input.action_press("Space")
-          	)
-          	btn_jump.button_up.connect(func():
-          		Input.action_release("jump")
-          		Input.action_release("Space")
-          	)
+          	btn_jump.button_down.connect(_on_jump_down)
+          	btn_jump.button_up.connect(_on_jump_up)
 
           	status_lbl = Label.new()
           	status_lbl.position = Vector2(60, 150)
           	status_lbl.add_theme_font_size_override("font_size", 24)
           	status_lbl.modulate = Color(1, 0.4, 0.4, 1)
           	root_ctrl.add_child(status_lbl)
+
+          func _on_use_down():
+          	Input.action_press("interact")
+
+          func _on_use_up():
+          	Input.action_release("interact")
+
+          func _on_jump_down():
+          	Input.action_press("jump")
+          	Input.action_press("Space")
+
+          func _on_jump_up():
+          	Input.action_release("jump")
+          	Input.action_release("Space")
 
           func _notification(what):
           	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
@@ -478,22 +490,24 @@ jobs:
                   pass
               return text
 
-          # 1. Perbaikan bug player.gd, vent_scene.gd, home_scene.gd, storyManager.gd
-          player_path = Path("recovered/Scripts/player.gd")
-          if player_path.exists():
-              pt = player_path.read_text(encoding="utf-8")
-              pt = pt.replace(
-                  "if event is InputEventMouseMotion:",
-                  "if event is InputEventMouseMotion and event.device != -1:"
-              )
-              pt = pt.replace('"Photograph Paintings"', '"Foto Lukisan-Lukisan"')
-              player_path.write_text(pt, encoding="utf-8")
+          # 1. Perbaikan bug player.gd, player_2.gd, vent_scene.gd, vent_scene_2.gd, home_scene.gd, storyManager.gd
+          for pname in ["recovered/Scripts/player.gd", "recovered/Scripts/player_2.gd"]:
+              player_path = Path(pname)
+              if player_path.exists():
+                  pt = player_path.read_text(encoding="utf-8")
+                  pt = pt.replace(
+                      "if event is InputEventMouseMotion:",
+                      "if event is InputEventMouseMotion and event.device != -1:"
+                  )
+                  pt = pt.replace('"Photograph Paintings"', '"Foto Lukisan-Lukisan"')
+                  player_path.write_text(pt, encoding="utf-8")
 
-          vent_path = Path("recovered/Scripts/vent_scene.gd")
-          if vent_path.exists():
-              vt = vent_path.read_text(encoding="utf-8")
-              vt = vt.replace("path_follow_3d.progress_ratio == 1", "path_follow_3d.progress_ratio >= 0.99")
-              vent_path.write_text(vt, encoding="utf-8")
+          for vname in ["recovered/Scripts/vent_scene.gd", "recovered/Scripts/vent_scene_2.gd"]:
+              vent_path = Path(vname)
+              if vent_path.exists():
+                  vt = vent_path.read_text(encoding="utf-8")
+                  vt = vt.replace("path_follow_3d.progress_ratio == 1", "path_follow_3d.progress_ratio >= 0.99")
+                  vent_path.write_text(vt, encoding="utf-8")
 
           for sp in ["recovered/Scripts/home_scene.gd", "recovered/Scripts/storyManager.gd"]:
               p = Path(sp)
@@ -503,7 +517,7 @@ jobs:
                       st = st.replace(f'"{k}"', f'"{v}"')
                   p.write_text(st, encoding="utf-8")
 
-          # 2. Deteksi scene tujuan setelah warning.tscn (cek semua case-insensitive)
+          # 2. Deteksi scene tujuan setelah warning.tscn
           detected_next = ""
           for tscn in Path("recovered").rglob("*.tscn"):
               if "warning" in tscn.name.lower():
@@ -556,7 +570,7 @@ jobs:
                           else:
                               new_lines.append("Fenzy")
                       return 'text = "' + "\\n".join(new_lines) + '"'
-                  ct = re.sub(r'text = "([^"]*)"', replace_credit_text, ct)
+                  ct = re.sub(r'text = "((?:[^"\\]|\\.)*)"', replace_credit_text, ct)
                   tscn.write_text(ct, encoding="utf-8")
 
           # 4. Terjemahkan UI .tscn ke Bahasa Indonesia
@@ -574,7 +588,7 @@ jobs:
                   tr_parts = [translate_id(part) for part in parts]
                   joined = "\\n".join(tr_parts)
                   return 'text = "' + joined.replace('"', "'") + '"'
-              tt = re.sub(r'text = "([^"]*)"', replace_ui_text, tt)
+              tt = re.sub(r'text = "((?:[^"\\]|\\.)*)"', replace_ui_text, tt)
               tscn.write_text(tt, encoding="utf-8")
 
           # 5. Terjemahkan dialog cerita (.dtl dan .dialogue) ke Bahasa Indonesia
