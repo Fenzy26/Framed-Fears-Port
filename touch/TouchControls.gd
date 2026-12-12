@@ -188,10 +188,9 @@ func _input(event):
 			joy_current = pos
 			_update_joystick()
 		elif idx == look_touch_id and not _is_settings_open():
-			var mm := InputEventMouseMotion.new()
-			mm.device = 0
-			mm.relative = event.relative * 1.4
-			Input.parse_input_event(mm)
+			var pl = _get_player()
+			if is_instance_valid(pl) and pl.has_method("touch_look"):
+				pl.touch_look(event.relative * 1.4)
 
 func _on_button_down(btn_name: String):
 	match btn_name:
