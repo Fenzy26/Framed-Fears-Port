@@ -142,6 +142,7 @@ func _get_rects() -> Dictionary:
 		"esc": Rect2(w - 125, 30, 95, 80),
 		"mode": Rect2(w - 360, 30, 220, 80),
 		"fx": Rect2(w - 560, 30, 180, 80),
+		"res": Rect2(w - 800, 30, 220, 80),
 		"back": Rect2(40, 40, 230, 85),
 		"dp_up": Rect2(cx - s * 0.5, cy - s * 1.5 - 10.0, s, s),
 		"dp_down": Rect2(cx - s * 0.5, cy + s * 0.5 + 10.0, s, s),
@@ -244,7 +245,7 @@ func _input(event):
 			if _is_settings_open():
 				return
 
-			var names: Array = ["run", "flash", "aim", "use", "mode", "fx"]
+			var names: Array = ["run", "flash", "aim", "use", "mode", "fx", "res"]
 			if zoom_toggled:
 				names.append("snap")
 			if _in_vent():
@@ -309,6 +310,9 @@ func _on_button_down(btn_name: String):
 			_stop_move()
 			use_dpad = not use_dpad
 			_save_cfg()
+		"res":
+			if has_node("/root/PerfBoost"):
+				get_node("/root/PerfBoost").cycle_scale()
 		"fx":
 			fx_on = not fx_on
 			_apply_fx(true)
@@ -411,6 +415,10 @@ func _on_draw():
 	if _is_settings_open():
 		return
 
+	var res_pct := 60
+	if has_node("/root/PerfBoost"):
+		res_pct = int(round(float(get_node("/root/PerfBoost").render_scale) * 100.0))
+	_draw_btn(font, rects["res"], "RES " + str(res_pct) + "%", false, Color(1, 1, 1, 0.3))
 	_draw_btn(font, rects["fx"], "EFEK ON" if fx_on else "EFEK OFF", false, Color(1, 1, 1, 0.3))
 	var mode_label := "D-PAD" if use_dpad else "ANALOG"
 	_draw_btn(font, rects["mode"], mode_label, false, Color(1, 1, 1, 0.3))
