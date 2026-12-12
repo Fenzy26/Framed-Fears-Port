@@ -125,6 +125,7 @@ jobs:
         run: |
           mkdir -p recovered/Scripts
           cp touch/TouchControls.gd recovered/Scripts/TouchControls.gd
+          cp touch/PerfBoost.gd recovered/Scripts/PerfBoost.gd
 
           python3 - <<'PY'
           import re
@@ -151,6 +152,9 @@ jobs:
           t = p.read_text(encoding="utf-8")
           t = re.sub(r'"(Forward Plus|Mobile)"', '"GL Compatibility"', t)
           t = set_key(t, "autoload", "TouchControls", '"*res://Scripts/TouchControls.gd"')
+          t = set_key(t, "autoload", "PerfBoost", '"*res://Scripts/PerfBoost.gd"')
+          t = set_key(t, "rendering", "scaling_3d/mode", "0")
+          t = set_key(t, "rendering", "scaling_3d/scale", "0.6")
           t = set_key(t, "rendering", "renderer/rendering_method", '"gl_compatibility"')
           t = set_key(t, "rendering", "renderer/rendering_method.mobile", '"gl_compatibility"')
           t = set_key(t, "rendering", "textures/vram_compression/import_etc2_astc", "true")
