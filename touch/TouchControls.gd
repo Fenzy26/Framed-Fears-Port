@@ -16,6 +16,8 @@ var sprint_toggled := false
 var zoom_toggled := false
 var zoom_ms := 0
 var use_dpad := false
+var fx_on := false
+var fx_timer := 0.0
 var dbg := ""
 
 var warning_next_scene := "res://Scenes/bar_scene.tscn"
@@ -28,6 +30,7 @@ func _ready():
 	var cfg := ConfigFile.new()
 	if cfg.load(CFG_PATH) == OK:
 		use_dpad = bool(cfg.get_value("touch", "use_dpad", false))
+		fx_on = bool(cfg.get_value("touch", "fx_on", false))
 	ui = Control.new()
 	ui.set_anchors_preset(Control.PRESET_FULL_RECT)
 	ui.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -37,6 +40,7 @@ func _ready():
 func _save_cfg():
 	var cfg := ConfigFile.new()
 	cfg.set_value("touch", "use_dpad", use_dpad)
+	cfg.set_value("touch", "fx_on", fx_on)
 	cfg.save(CFG_PATH)
 
 func _notification(what):
@@ -137,6 +141,7 @@ func _get_rects() -> Dictionary:
 		"jump": Rect2(w - 410, h - 400, 165, 135),
 		"esc": Rect2(w - 125, 30, 95, 80),
 		"mode": Rect2(w - 360, 30, 220, 80),
+		"fx": Rect2(w - 560, 30, 180, 80),
 		"back": Rect2(40, 40, 230, 85),
 		"dp_up": Rect2(cx - s * 0.5, cy - s * 1.5 - 10.0, s, s),
 		"dp_down": Rect2(cx - s * 0.5, cy + s * 0.5 + 10.0, s, s),
@@ -164,7 +169,28 @@ func _process(_delta):
 	else:
 		dbg = "P:null"
 
+	fx_timer += _delta
+	if fx_timer > 0.5:
+		fx_timer = 0.0
+		_apply_fx(false)
+
 	ui.queue_redraw()
+
+# Efek pixelation layar memaksa salinan layar penuh tiap frame (berat di HP).
+# Dimatikan secara default; tombol EFEK menyalakannya lagi.
+func _apply_fx(restore: bool) -> void:
+	var cs = get_tree().current_scene
+	if cs == null:
+		return
+	for n in cs.find_children("*", "CanvasItem", true, false):
+		var m = n.material
+		if m is ShaderMaterial and m.shader != null:
+			var sp: String = m.shader.resource_path
+			if "pixelation" in sp or "pixalation" in sp:
+				if not fx_on:
+					n.visible = false
+				elif restore:
+					n.visible = true
 
 func _go_back_to_menu():
 	_reset_controls()
@@ -218,7 +244,7 @@ func _input(event):
 			if _is_settings_open():
 				return
 
-			var names: Array = ["run", "flash", "aim", "use", "mode"]
+			var names: Array = ["run", "flash", "aim", "use", "mode", "fx"]
 			if zoom_toggled:
 				names.append("snap")
 			if _in_vent():
@@ -282,6 +308,10 @@ func _on_button_down(btn_name: String):
 		"mode":
 			_stop_move()
 			use_dpad = not use_dpad
+			_save_cfg()
+		"fx":
+			fx_on = not fx_on
+			_apply_fx(true)
 			_save_cfg()
 		"dp_up":
 			Input.action_press("forward")
@@ -381,8 +411,7 @@ func _on_draw():
 	if _is_settings_open():
 		return
 
-	ui.draw_string(font, Vector2(40, 36), dbg, HORIZONTAL_ALIGNMENT_LEFT, -1, 20, Color(1, 1, 1, 0.45))
-
+	_draw_btn(font, rects["fx"], "EFEK ON" if fx_on else "EFEK OFF", false, Color(1, 1, 1, 0.3))
 	var mode_label := "D-PAD" if use_dpad else "ANALOG"
 	_draw_btn(font, rects["mode"], mode_label, false, Color(1, 1, 1, 0.3))
 
